@@ -1,5 +1,5 @@
 import express from 'express';
-import { db, id, now, save } from '../lib/store.mjs';
+import { db, id, now, save, writeBinary } from '../lib/store.mjs';
 import { requireUser } from '../lib/auth.mjs';
 import { findAsset, assetSummary, exportAsset } from '../lib/spec.mjs';
 
@@ -45,6 +45,14 @@ router.patch('/assets/:assetId', (req, res) => {
   if (meta && typeof meta === 'object') asset.meta = { ...asset.meta, ...meta };
   if (spec && typeof spec === 'object' && asset.kind === 'model') asset.spec = spec;
   if (tree && typeof tree === 'object' && asset.kind === 'ui') asset.tree = tree;
+  if (typeof req.body?.code === 'string' && asset.kind === 'script') {
+    const code = req.body.code;
+    if (code.length > 400000) return res.status(413).json({ error: 'That script is too large to save.' });
+    const file = writeBinary(Buffer.from(code, 'utf8'), 'lua');
+    asset.fileId = file.fileId;
+    asset.mime = 'text/plain';
+    asset.meta = { ...asset.meta, code, lines: code.split('\n').length };
+  }
   asset.updatedAt = now();
   save();
   res.json({ asset: assetSummary(asset) });
