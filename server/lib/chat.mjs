@@ -157,9 +157,8 @@ function parseAssetBlocks(text) {
   return blocks;
 }
 
-async function materialiseBlocks({ blocks, user, projectId, emit, promptText }) {
+async function materialiseBlocks({ blocks, user, projectId, emit }) {
   const assetIds = [];
-  let cleaned = promptText === undefined ? '' : '';
   for (const block of blocks) {
     let payload;
     try {
@@ -362,6 +361,7 @@ export async function* runAssistant({ user, conversation, userMessage, attachmen
   const blocks = parseAssetBlocks(full);
   let assetIds = [];
   if (blocks.length) {
+    const events = [];
     assetIds = await materialiseBlocks({
       blocks,
       user,
@@ -369,9 +369,8 @@ export async function* runAssistant({ user, conversation, userMessage, attachmen
       emit: (event) => events.push(event),
       promptText: userMessage.content || '',
     });
+    for (const event of events) yield event;
   }
-  const pending = events.splice(0, events.length);
-  for (const event of pending) yield event;
   yield { type: 'done', content: stripBlocks(full), toolEvents, skills, assetIds };
 }
 
