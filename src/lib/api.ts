@@ -53,8 +53,8 @@ export interface UploadedFile {
 
 export async function uploadFile(
   file: File | Blob,
-  name: string,
-  mime: string,
+  name: string = file instanceof File ? file.name : 'upload.bin',
+  mime: string = (file instanceof File && file.type) || 'application/octet-stream',
   onProgress?: (percent: number) => void,
 ): Promise<UploadedFile> {
   return new Promise((resolve, reject) => {
@@ -94,8 +94,13 @@ export function fileUrl(fileId: string): string {
   return `/api/files/${fileId}`;
 }
 
-export async function downloadAsset(assetId: string, format: string, fallbackName: string): Promise<void> {
-  const res = await fetch(`/api/assets/${assetId}/export?format=${encodeURIComponent(format)}`, {
+export async function downloadAsset(
+  assetId: string,
+  format: string = 'original',
+  fallbackName: string = 'roforge-export',
+): Promise<void> {
+  const query = format && format !== 'original' ? `?format=${encodeURIComponent(format)}` : '';
+  const res = await fetch(`/api/assets/${assetId}/export${query}`, {
     credentials: 'include',
   });
   if (!res.ok) {

@@ -202,13 +202,13 @@ export function ColorField({
   value,
   onChange,
 }: {
-  label: string;
+  label?: string;
   value: string;
   onChange: (next: string) => void;
 }) {
   return (
     <label className="field">
-      <span>{label}</span>
+      {label && <span>{label}</span>}
       <span className="row" style={{ gap: 8 }}>
         <input
           type="color"
@@ -249,14 +249,14 @@ export function Tabs<T extends string>({
 }
 
 export function Modal({
-  open,
+  open = true,
   onClose,
   title,
   children,
   wide,
   footer,
 }: {
-  open: boolean;
+  open?: boolean;
   onClose: () => void;
   title: string;
   children: ReactNode;
