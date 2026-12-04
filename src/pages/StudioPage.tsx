@@ -305,16 +305,16 @@ node roforge-bridge.mjs`}</pre>
                 <span className="pill ok">
                   <Icon name="check" size={12} /> Connected to Roblox Studio
                 </span>
-                <span className="tiny muted">Last contact {timeAgo(studio.lastSeen || studio.connectedAt || '')}</span>
+                <span className="tiny muted">Last contact {timeAgo(studio.lastMessageAt || studio.connectedAt || '')}</span>
               </div>
               <div className="kv-grid">
                 <div>
                   <span className="tiny muted">Studio instance</span>
-                  <strong className="small">{studio.instance || 'Roblox Studio'}</strong>
+                  <strong className="small">{studio.studioName || 'Roblox Studio'}</strong>
                 </div>
                 <div>
                   <span className="tiny muted">Project</span>
-                  <strong className="small">{studio.project || 'Unknown place'}</strong>
+                  <strong className="small">{studio.projectName || 'Unknown place'}</strong>
                 </div>
                 <div>
                   <span className="tiny muted">Place ID</span>

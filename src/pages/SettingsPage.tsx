@@ -97,12 +97,27 @@ export default function SettingsPage() {
     }
   };
 
-  const providerRows: { key: keyof ProviderStatus['providers'] | string; label: string; note: string }[] = [
-    { key: 'text', label: 'Language / chat', note: 'Powers RoForge AI, Luau code and UI trees.' },
-    { key: 'image', label: 'Image generation', note: 'Thumbnails, icons, gamepasses and textures.' },
-    { key: 'vision', label: 'Image understanding', note: 'Screenshot analysis for reference-driven work.' },
-    { key: 'video', label: 'Video understanding', note: 'Frame analysis for uploaded clips.' },
-    { key: 'model3d', label: '3D generation', note: 'Mesh and model generation backends.' },
+  const providerRows: { key: string; label: string; note: string; info?: { configured: boolean; model: string } }[] = [
+    {
+      key: 'chat',
+      label: 'Language / chat',
+      note: 'Powers RoForge AI, Luau code and UI trees.',
+      info: providers ? { configured: providers.chat.configured, model: providers.chat.model } : undefined,
+    },
+    {
+      key: 'image',
+      label: 'Image generation',
+      note: 'Thumbnails, icons, gamepasses and textures.',
+      info: providers ? { configured: providers.image.configured, model: providers.image.model } : undefined,
+    },
+    {
+      key: 'vision',
+      label: 'Image understanding',
+      note: 'Screenshot analysis for reference-driven work.',
+      info: providers ? { configured: providers.chat.configured, model: providers.chat.visionModel } : undefined,
+    },
+    { key: 'video', label: 'Video understanding', note: 'Frame analysis for uploaded clips (uses the vision model).' },
+    { key: 'model3d', label: '3D generation', note: 'Mesh backends; RoForge builds parametric Roblox meshes locally when none is set.' },
   ];
 
   return (
@@ -171,18 +186,22 @@ export default function SettingsPage() {
         {providers ? (
           <div className="provider-table">
             {providerRows.map((row) => {
-              const info = (providers.providers as Record<string, { configured?: boolean; label?: string; model?: string; note?: string }>)[row.key as string];
+              const info = row.info;
               return (
-                <div key={row.key as string} className="provider-row">
+                <div key={row.key} className="provider-row">
                   <div className="stack" style={{ gap: 2 }}>
                     <strong className="small">{row.label}</strong>
-                    <span className="tiny muted">{info?.note || row.note}</span>
+                    <span className="tiny muted">{row.note}</span>
                   </div>
                   <div className="row" style={{ gap: 8 }}>
                     {info?.model && <span className="tiny mono muted">{info.model}</span>}
-                    <span className={`pill tiny ${info?.configured ? 'ok' : 'warn'}`}>
-                      {info?.configured ? 'Configured' : 'Not configured'}
-                    </span>
+                    {info ? (
+                      <span className={`pill tiny ${info.configured ? 'ok' : 'warn'}`}>
+                        {info.configured ? 'Configured' : 'Not configured'}
+                      </span>
+                    ) : (
+                      <span className="pill tiny">Optional</span>
+                    )}
                   </div>
                 </div>
               );
@@ -192,7 +211,7 @@ export default function SettingsPage() {
           <Spinner label="Reading provider status…" />
         )}
         <p className="tiny muted">
-          Environment names: {providers?.requiredEnv?.join(', ') || 'AI_TEXT_API_KEY, AI_IMAGE_API_KEY'}
+          Environment names: {providers.requiredEnvironment?.join(', ') || 'AI_TEXT_API_KEY, AI_IMAGE_API_KEY'}
         </p>
       </Card>
 
