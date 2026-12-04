@@ -127,7 +127,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const applyUser = useCallback((next: User | null) => {
     setUser(next);
-    const prefs = next?.preferences ?? DEFAULT_PREFS;
+    const prefs = { ...DEFAULT_PREFS, ...(next?.preferences || {}) };
     document.documentElement.dataset.theme = prefs.theme;
     document.documentElement.dataset.reduceMotion = prefs.reduceMotion ? 'true' : 'false';
     setPanelOpen(prefs.propertiesOpen);
@@ -261,7 +261,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toggleSidebar = useCallback(() => {
-    const collapsed = !(user?.preferences.sidebarCollapsed ?? false);
+    const collapsed = !(user?.preferences?.sidebarCollapsed ?? false);
     void updatePreferences({ sidebarCollapsed: collapsed });
   }, [updatePreferences, user]);
 
@@ -310,7 +310,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     studio,
     notifications,
     unreadCount,
-    sidebarCollapsed: user?.preferences.sidebarCollapsed ?? false,
+    sidebarCollapsed: user?.preferences?.sidebarCollapsed ?? false,
     panelOpen,
     toasts,
     login,
