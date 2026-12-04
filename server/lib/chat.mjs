@@ -1,3 +1,6 @@
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs';
 import { db, id, now, save, readBinary, readTextFile } from './store.mjs';
 import { selectSkills, skillsPrompt, BASE_PERSONA } from './skills.mjs';
 import { streamChat, completeChat, ProviderError, providerConfig, assertChatConfigured, extractVideoFrames, generateImages } from './providers.mjs';
@@ -70,9 +73,6 @@ function attachmentBlocks(attachments = []) {
         const file = readBinary(att.fileId);
         if (file) {
           try {
-            const os = await import('node:os');
-            const path = await import('node:path');
-            const fs = await import('node:fs');
             const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'roforge-video-'));
             const src = path.join(tmp, `input.${file.ext || 'mp4'}`);
             fs.writeFileSync(src, file.buffer);
