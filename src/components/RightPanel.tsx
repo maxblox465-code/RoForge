@@ -153,7 +153,7 @@ export function RightPanel() {
                         title="Download"
                         aria-label={`Download ${asset.title}`}
                         onClick={async () => {
-                          await downloadAsset(asset);
+                          await downloadAsset(asset.id, 'original', asset.title);
                           bumpAssets();
                         }}
                       >

@@ -180,7 +180,7 @@ export default function ImageStudio({ tool }: { tool: ToolId }) {
     setRefBusy(true);
     try {
       for (const file of Array.from(files).slice(0, 3)) {
-        const uploaded = await uploadFile(file, () => undefined);
+        const uploaded = await uploadFile(file, file.name, file.type || 'image/png');
         setReferences((prev) => [...prev, { fileId: uploaded.fileId, url: fileUrl(uploaded.fileId), name: uploaded.name }]);
       }
     } catch (err) {

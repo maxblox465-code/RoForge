@@ -168,13 +168,14 @@ export default function ChatPage() {
             const frame = extracted.frames[i];
             const uploaded = await uploadFile(
               new File([frame.blob], `frame-${i + 1}.jpg`, { type: 'image/jpeg' }),
-              () => undefined,
+              `frame-${i + 1}.jpg`,
+              'image/jpeg',
             );
             frames.push({ fileId: uploaded.fileId, mime: uploaded.mime, time: frame.time });
             previews.push({ time: frame.time, url: fileUrl(uploaded.fileId) });
             update(12 + Math.round(((i + 1) / Math.max(1, extracted.frames.length)) * 60));
           }
-          const videoUpload = await uploadFile(file, update);
+          const videoUpload = await uploadFile(file, file.name, file.type || 'video/mp4', update);
           setUploads((prev) =>
             prev.map((u) =>
               u.key === key
@@ -190,7 +191,7 @@ export default function ChatPage() {
             ),
           );
         } else {
-          const uploaded: UploadedFile = await uploadFile(file, update);
+          const uploaded: UploadedFile = await uploadFile(file, file.name, file.type || 'application/octet-stream', update);
           setUploads((prev) =>
             prev.map((u) =>
               u.key === key ? { ...u, progress: 100, attachment: attachmentFor(uploaded, kind) } : u,

@@ -234,7 +234,7 @@ export default function ModelStudio({ tool }: { tool: 'model' | 'weapon' | 'map'
                     e.target.value = '';
                     if (!file) return;
                     try {
-                      const uploaded = await uploadFile(file, () => undefined);
+                      const uploaded = await uploadFile(file, file.name, file.type || 'application/octet-stream');
                       setReference({ fileId: uploaded.fileId, name: uploaded.name });
                     } catch (err) {
                       setError((err as Error).message);
