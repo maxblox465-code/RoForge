@@ -46,7 +46,7 @@ check('OBJ export contains vertices and faces for every part', () => {
   assert.ok(verts > 100, `expected vertices, got ${verts}`);
   assert.ok(faces > 30, `expected faces, got ${faces}`);
   for (const part of pistol.payload.parts) {
-    assert.ok(obj.includes(`# part ${part.name}`), `missing part comment for ${part.name}`);
+    assert.ok(obj.includes(`\no ${part.name.replace(/\s+/g, '_')}\n`), `missing object group for ${part.name}`);
   }
 });
 
@@ -74,8 +74,11 @@ check('UI tree exports a Luau ScreenGui script with each element', () => {
   assert.match(code, /Instance\.new\("ScreenGui"\)/);
   assert.match(code, /Instance\.new\(className\)|Instance\.new\("Frame"\)|Instance\.new\("TextButton"\)/);
   assert.match(code, /StarterPlayer/);
-  const count = (code.match(/Instance\.new\(/g) || []).length;
-  assert.ok(count >= 4, `expected several created instances, got ${count}`);
+  const count = (code.match(/= make\(/g) || []).length;
+  assert.ok(count >= 4, `expected several created elements, got ${count}`);
+  for (const node of inventory.payload.children) {
+    assert.ok(code.includes(node.name), `missing element ${node.name}`);
+  }
 });
 
 check('UI export escapes user text safely', () => {
