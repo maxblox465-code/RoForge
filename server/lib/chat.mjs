@@ -44,7 +44,7 @@ When the user asks you to create a thumbnail, icon, 3D model, UI, animation or a
 Rules for blocks: keep the JSON valid, one block per asset, and still write a short human explanation around it. Never invent a Roblox animation ID or an uploaded asset URL.
 `;
 
-function attachmentBlocks(attachments = []) {
+async function attachmentBlocks(attachments = []) {
   const parts = [];
   const notes = [];
   for (const att of attachments) {
@@ -257,7 +257,7 @@ export async function* runAssistant({ user, conversation, userMessage, attachmen
   });
 
   const messages = [{ role: 'system', content: system }, ...historyMessages(conversation.id, userMessage.id)];
-  const contentParts = attachmentBlocks(attachments);
+  const contentParts = await attachmentBlocks(attachments);
   const userText = String(userMessage.content || '').trim() || '(no text — see attachments)';
   if (contentParts.length) {
     messages.push({ role: 'user', content: [{ type: 'text', text: userText }, ...contentParts] });
