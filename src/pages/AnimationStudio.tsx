@@ -39,7 +39,7 @@ function blankPose(rig: 'R6' | 'R15'): Record<string, [number, number, number]> 
 }
 
 /** Very small 2D rig preview: limb angles driven by the selected keyframe. */
-function RigPreview({ spec, frame, playing }: { spec: AnimationSpec; frame: number }) {
+function RigPreview({ spec, frame, playing }: { spec: AnimationSpec; frame: number; playing?: boolean }) {
   const kf = spec.keyframes[Math.min(frame, spec.keyframes.length - 1)];
   const pose = kf?.pose || {};
   const deg = (joint: string, axis = 0) => {

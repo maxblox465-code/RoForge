@@ -211,7 +211,7 @@ export default function SettingsPage() {
           <Spinner label="Reading provider status…" />
         )}
         <p className="tiny muted">
-          Environment names: {providers.requiredEnvironment?.join(', ') || 'AI_TEXT_API_KEY, AI_IMAGE_API_KEY'}
+          Environment names: {providers?.requiredEnvironment?.join(', ') || 'AI_TEXT_API_KEY, AI_IMAGE_API_KEY'}
         </p>
       </Card>
 

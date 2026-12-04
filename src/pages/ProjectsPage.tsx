@@ -37,7 +37,7 @@ export default function ProjectsPage() {
   const openEdit = (project: Project) => {
     setName(project.name);
     setDescription(project.description || '');
-    setCover(project.coverColor || COVER_COLORS[0]);
+    setCover(project.color || COVER_COLORS[0]);
     setEditing(project);
     setCreating(true);
   };
@@ -103,7 +103,7 @@ export default function ProjectsPage() {
         <div className="project-grid">
           {projects.map((project) => (
             <Card key={project.id} className={`project-card ${activeProjectId === project.id ? 'active' : ''}`}>
-              <div className="project-cover" style={{ background: `linear-gradient(135deg, ${project.coverColor || '#1d4ed8'}, #050b18)` }}>
+              <div className="project-cover" style={{ background: `linear-gradient(135deg, ${project.color || '#1d4ed8'}, #050b18)` }}>
                 <span className="tiny mono">{project.name.slice(0, 2).toUpperCase()}</span>
               </div>
               <div className="stack" style={{ gap: 6 }}>
