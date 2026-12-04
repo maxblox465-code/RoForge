@@ -1,0 +1,328 @@
+/**
+ * RoForge provider layer.
+ *
+ * Every AI capability is routed through a small, replaceable module so a
+ * different vendor can be swapped in through environment variables without
+ * touching the frontend. Keys are only ever read on the server.
+ */
+
+const DEFAULT_BASE = 'https://api.openai.com/v1';
+
+export class ProviderError extends Error {
+  constructor(message, { code = 'provider_error', status = 502, detail = '' } = {}) {
+    super(message);
+    this.name = 'ProviderError';
+    this.code = code;
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+export function providerConfig() {
+  const chatKey =
+    process.env.OPENAI_API_KEY ||
+    process.env.AI_API_KEY ||
+    process.env.ROFORGE_AI_KEY ||
+    '';
+  const chatBase = (process.env.AI_BASE_URL || process.env.OPENAI_BASE_URL || DEFAULT_BASE).replace(/\/+$/, '');
+  const chatModel = process.env.AI_MODEL || process.env.OPENAI_MODEL || 'gpt-4.1-mini';
+  const visionModel = process.env.AI_VISION_MODEL || chatModel;
+
+  const imageKey = process.env.IMAGE_API_KEY || chatKey;
+  const imageBase = (process.env.IMAGE_BASE_URL || chatBase).replace(/\/+$/, '');
+  const imageModel = process.env.IMAGE_MODEL || 'gpt-image-1';
+
+  return {
+    chatKey,
+    chatBase,
+    chatModel,
+    visionModel,
+    imageKey,
+    imageBase,
+    imageModel,
+    chatConfigured: Boolean(chatKey),
+    imageConfigured: Boolean(imageKey),
+  };
+}
+
+export function providerStatus() {
+  const cfg = providerConfig();
+  return {
+    chat: {
+      configured: cfg.chatConfigured,
+      model: cfg.chatModel,
+      endpoint: cfg.chatBase,
+      visionModel: cfg.visionModel,
+    },
+    image: {
+      configured: cfg.imageConfigured,
+      model: cfg.imageModel,
+      endpoint: cfg.imageBase,
+    },
+    requiredEnvironment: ['OPENAI_API_KEY'],
+    optionalEnvironment: ['AI_BASE_URL', 'AI_MODEL', 'AI_VISION_MODEL', 'IMAGE_MODEL', 'IMAGE_API_KEY', 'IMAGE_BASE_URL'],
+  };
+}
+
+function friendlyStatus(status, bodyText = '') {
+  if (status === 401 || status === 403) {
+    return { code: 'provider_auth_failed', message: 'The AI provider rejected the server API key. Check the key in Settings → Environment variables.' };
+  }
+  if (status === 429) {
+    return { code: 'provider_rate_limited', message: 'The AI provider is rate limiting or out of credits. Wait a moment, then retry or switch provider.' };
+  }
+  if (status === 404) {
+    return { code: 'provider_model_missing', message: 'The configured model is not available on this provider account. Set AI_MODEL to a model your key can use.' };
+  }
+  if (status >= 500) {
+    return { code: 'provider_unavailable', message: 'The AI provider returned a server error. Retry in a moment.' };
+  }
+  return { code: 'provider_error', message: `The AI provider rejected the request (HTTP ${status}). ${String(bodyText).slice(0, 300)}`.trim() };
+}
+
+async function providerFetch(url, { apiKey, body, signal, timeoutMs = 120000, accept }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('provider timeout')), timeoutMs);
+  const onAbort = () => controller.abort(new Error('aborted'));
+  if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${apiKey}`,
+        accept: accept || 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      const info = friendlyStatus(res.status, text);
+      throw new ProviderError(info.message, { ...info, status: res.status, detail: text.slice(0, 800) });
+    }
+    return res;
+  } catch (err) {
+    if (err instanceof ProviderError) throw err;
+    if (controller.signal.aborted) {
+      throw new ProviderError('The generation was stopped or timed out.', { code: 'aborted', status: 499 });
+    }
+    throw new ProviderError(`Could not reach the AI provider: ${err?.message || err}`, { code: 'provider_unreachable', status: 502 });
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+export function assertChatConfigured() {
+  const cfg = providerConfig();
+  if (!cfg.chatConfigured) {
+    throw new ProviderError(
+      'No AI provider is configured on this server. Add OPENAI_API_KEY (and optionally AI_MODEL / AI_BASE_URL) in Settings → Environment variables, then reload.',
+      { code: 'provider_not_configured', status: 503 },
+    );
+  }
+  return cfg;
+}
+
+export function assertImageConfigured() {
+  const cfg = providerConfig();
+  if (!cfg.imageConfigured) {
+    throw new ProviderError(
+      'No image generation provider is configured on this server. Add OPENAI_API_KEY or IMAGE_API_KEY in Settings → Environment variables, then reload.',
+      { code: 'provider_not_configured', status: 503 },
+    );
+  }
+  return cfg;
+}
+
+/** Streaming chat completion. Yields {type:'delta'|'done', text}. */
+export async function* streamChat({ messages, signal, model, temperature = 0.7, maxTokens = 4096 }) {
+  const cfg = assertChatConfigured();
+  const res = await providerFetch(`${cfg.chatBase}/chat/completions`, {
+    apiKey: cfg.chatKey,
+    signal,
+    accept: 'text/event-stream',
+    body: {
+      model: model || cfg.chatModel,
+      messages,
+      temperature,
+      max_tokens: maxTokens,
+      stream: true,
+    },
+  });
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let full = '';
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') continue;
+      let parsed;
+      try {
+        parsed = JSON.parse(payload);
+      } catch {
+        continue;
+      }
+      const delta = parsed?.choices?.[0]?.delta?.content;
+      if (typeof delta === 'string' && delta.length) {
+        full += delta;
+        yield { type: 'delta', text: delta };
+      }
+      const finish = parsed?.choices?.[0]?.finish_reason;
+      if (finish) {
+        yield { type: 'done', text: full, finish };
+      }
+    }
+  }
+  return full;
+}
+
+/** Non-streaming completion, optionally with tool definitions. */
+export async function completeChat({ messages, tools, signal, model, temperature = 0.4, maxTokens = 4096 }) {
+  const cfg = assertChatConfigured();
+  const body = {
+    model: model || cfg.chatModel,
+    messages,
+    temperature,
+    max_tokens: maxTokens,
+  };
+  if (tools?.length) {
+    body.tools = tools;
+    body.tool_choice = 'auto';
+  }
+  const res = await providerFetch(`${cfg.chatBase}/chat/completions`, { apiKey: cfg.chatKey, signal, body });
+  const json = await res.json();
+  const choice = json?.choices?.[0];
+  const message = choice?.message || {};
+  return {
+    content: typeof message.content === 'string' ? message.content : '',
+    toolCalls: Array.isArray(message.tool_calls) ? message.tool_calls : [],
+    raw: message,
+    finish: choice?.finish_reason,
+  };
+}
+
+function parseJsonLoose(text) {
+  const raw = String(text || '').trim();
+  if (!raw) throw new ProviderError('The AI returned an empty response.', { code: 'empty_response' });
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1] : raw;
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const start = candidate.indexOf('{');
+    const end = candidate.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      try {
+        return JSON.parse(candidate.slice(start, end + 1));
+      } catch { /* fall through */ }
+    }
+    throw new ProviderError('The AI response was not valid JSON. Try again, or describe the result more concretely.', {
+      code: 'invalid_json',
+      status: 502,
+      detail: raw.slice(0, 500),
+    });
+  }
+}
+
+/** Ask the model for a JSON document matching a described shape. */
+export async function completeJSON({ system, prompt, signal, model, temperature = 0.5, maxTokens = 6000 }) {
+  const cfg = assertChatConfigured();
+  const res = await providerFetch(`${cfg.chatBase}/chat/completions`, {
+    apiKey: cfg.chatKey,
+    signal,
+    body: {
+      model: model || cfg.chatModel,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: prompt },
+      ],
+      temperature,
+      max_tokens: maxTokens,
+      response_format: { type: 'json_object' },
+    },
+  });
+  const json = await res.json();
+  const text = json?.choices?.[0]?.message?.content || '';
+  return parseJsonLoose(text);
+}
+
+const IMAGE_SIZE_FOR_RATIO = {
+  '16:9': '1536x1024',
+  '9:16': '1024x1536',
+  '1:1': '1024x1024',
+  '4:3': '1024x1024',
+  '3:2': '1536x1024',
+};
+
+export function providerSizeFor(aspect = '1:1') {
+  return IMAGE_SIZE_FOR_RATIO[aspect] || '1024x1024';
+}
+
+/** Generate images and return raw PNG buffers. */
+export async function generateImages({ prompt, aspect = '1:1', count = 1, signal, size }) {
+  const cfg = assertImageConfigured();
+  const res = await providerFetch(`${cfg.imageBase}/images/generations`, {
+    apiKey: cfg.imageKey,
+    signal,
+    timeoutMs: 180000,
+    body: {
+      model: cfg.imageModel,
+      prompt,
+      n: Math.max(1, Math.min(4, Number(count) || 1)),
+      size: size || providerSizeFor(aspect),
+    },
+  });
+  const json = await res.json();
+  const items = Array.isArray(json?.data) ? json.data : [];
+  const out = [];
+  for (const item of items) {
+    if (item?.b64_json) {
+      out.push({ buffer: Buffer.from(item.b64_json, 'base64'), mime: 'image/png' });
+    } else if (item?.url) {
+      const img = await fetch(item.url);
+      if (!img.ok) continue;
+      const ab = await img.arrayBuffer();
+      out.push({ buffer: Buffer.from(ab), mime: img.headers.get('content-type') || 'image/png' });
+    }
+  }
+  if (!out.length) {
+    throw new ProviderError('The image provider returned no images. Try a shorter prompt or retry.', { code: 'no_images' });
+  }
+  return out;
+}
+
+/** Video frame extraction via ffmpeg (installed in the runtime image). */
+export async function extractVideoFrames(filePath, outDir, count = 6) {
+  const { spawn } = await import('node:child_process');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const results = [];
+  const frames = Math.max(1, Math.min(10, count));
+  for (let i = 0; i < frames; i += 1) {
+    const target = path.join(outDir, `frame_${Date.now()}_${i}.jpg`);
+    const seek = i * 1.2;
+    const ok = await new Promise((resolve) => {
+      const proc = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-ss', String(seek), '-i', filePath, '-frames:v', '1', '-vf', 'scale=768:-1', '-y', target]);
+      proc.on('error', () => resolve(false));
+      proc.on('close', (code) => resolve(code === 0 && fs.existsSync(target)));
+      setTimeout(() => proc.kill('SIGKILL'), 20000);
+    });
+    if (ok) {
+      results.push({ path: target, buffer: fs.readFileSync(target), mime: 'image/jpeg' });
+    }
+    if (!ok) break;
+  }
+  return results;
+}
