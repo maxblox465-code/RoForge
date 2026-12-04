@@ -1,0 +1,17 @@
+{
+  "name": "roforge",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "RoForge — AI-powered Roblox creation platform",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite",
+    "dev:server": "node server/index.mjs",
+    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "start": "node server/index.mjs",
+    "test:generators": "node scripts/test-generators.mjs"
+  }
+}
