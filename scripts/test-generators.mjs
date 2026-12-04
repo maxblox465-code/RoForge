@@ -38,7 +38,8 @@ check('model spec is normalized and clamped', () => {
 });
 
 check('OBJ export contains vertices and faces for every part', () => {
-  const obj = modelToOBJ(pistol.payload);
+  const { text: obj, triangles } = modelToOBJ(pistol.payload);
+  assert.ok(triangles > 30, `expected triangles, got ${triangles}`);
   assert.match(obj, /^# RoForge OBJ export/);
   const verts = obj.split('\n').filter((l) => l.startsWith('v ')).length;
   const faces = obj.split('\n').filter((l) => l.startsWith('f ')).length;
@@ -50,8 +51,8 @@ check('OBJ export contains vertices and faces for every part', () => {
 });
 
 check('GLB export is a valid binary glTF container', () => {
-  const glb = modelToGLB(pistol.payload);
-  const buf = Buffer.isBuffer(glb) ? glb : Buffer.from(glb);
+  const { buffer } = modelToGLB(pistol.payload);
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   assert.equal(buf.toString('utf8', 0, 4), 'glTF');
   const version = buf.readUInt32LE(4);
   assert.equal(version, 2);
@@ -65,14 +66,16 @@ check('Luau model script builds parts with materials and colors', () => {
   assert.match(code, /Instance\.new\("Part"\)/);
   assert.match(code, /ModernPistol/);
   assert.match(code, /Enum\.Material/);
-  assert.match(code, /Color3\.fromRGB/);
+  assert.match(code, /Color3\.fromHex/);
 });
 
 check('UI tree exports a Luau ScreenGui script with each element', () => {
   const code = uiToLuau(inventory.payload);
-  assert.match(code, /ScreenGui/);
-  assert.match(code, /Instance\.new\("Frame"\)|Instance\.new\("TextButton"\)|Instance\.new\("TextLabel"\)/);
+  assert.match(code, /Instance\.new\("ScreenGui"\)/);
+  assert.match(code, /Instance\.new\(className\)|Instance\.new\("Frame"\)|Instance\.new\("TextButton"\)/);
   assert.match(code, /StarterPlayer/);
+  const count = (code.match(/Instance\.new\(/g) || []).length;
+  assert.ok(count >= 4, `expected several created instances, got ${count}`);
 });
 
 check('UI export escapes user text safely', () => {
@@ -108,6 +111,7 @@ check('animation Luau script mentions the real publish requirement', () => {
 check('template library is populated across categories', () => {
   assert.ok(ALL_TEMPLATES.length >= 25, `only ${ALL_TEMPLATES.length} templates`);
   for (const category of TEMPLATE_CATEGORIES) {
+    if (category.id === 'all') continue;
     const items = ALL_TEMPLATES.filter((t) => t.category === category.id || t.category === category.key);
     assert.ok(items.length > 0, `no templates for category ${JSON.stringify(category)}`);
   }
