@@ -15,7 +15,7 @@ import {
 import { providerStatus } from '../lib/providers.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { UPLOAD_DIR } from '../lib/store.mjs';
+import { FILES_DIR } from '../lib/store.mjs';
 
 const router = express.Router();
 const isSecure = (req) => req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https');
@@ -139,7 +139,7 @@ router.delete('/account', (req, res) => {
   data.files = (data.files || []).filter((f) => !fileIds.has(f.fileId || f.id));
   for (const fileId of fileIds) {
     try {
-      fs.rmSync(path.join(UPLOAD_DIR, fileId), { force: true });
+      fs.rmSync(path.join(FILES_DIR, fileId), { force: true });
     } catch {
       /* already gone */
     }
