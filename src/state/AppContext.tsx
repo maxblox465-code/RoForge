@@ -234,7 +234,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const updatePreferences = useCallback(
     async (next: Partial<Preferences>) => {
       if (!user) return;
-      const merged = { ...user.preferences, ...next };
+      const merged = { ...DEFAULT_PREFS, ...(user.preferences || {}), ...next };
       applyUser({ ...user, preferences: merged });
       try {
         const data = await patch<{ user: User }>('/auth/profile', { preferences: merged });

@@ -175,12 +175,12 @@ export function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }) {
           type="button"
           className="btn ghost sm icon"
           onClick={() =>
-            void updatePreferences({ theme: user?.preferences.theme === 'light' ? 'dark' : 'light' })
+            void updatePreferences({ theme: user?.preferences?.theme === 'light' ? 'dark' : 'light' })
           }
           aria-label="Toggle theme"
-          title={`Switch to ${user?.preferences.theme === 'light' ? 'dark' : 'light'} mode`}
+          title={`Switch to ${user?.preferences?.theme === 'light' ? 'dark' : 'light'} mode`}
         >
-          <Icon name={user?.preferences.theme === 'light' ? 'moon' : 'sun'} size={17} />
+          <Icon name={user?.preferences?.theme === 'light' ? 'moon' : 'sun'} size={17} />
         </button>
 
         <button

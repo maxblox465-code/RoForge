@@ -88,6 +88,12 @@ export function publicUser(user) {
     appearance: user.appearance || 'dark',
     bio: user.bio || '',
     createdAt: user.createdAt,
+    preferences: {
+      theme: user.preferences?.theme || user.appearance || 'dark',
+      sidebarCollapsed: user.preferences?.sidebarCollapsed ?? false,
+      propertiesOpen: user.preferences?.propertiesOpen ?? true,
+      reduceMotion: user.preferences?.reduceMotion ?? false,
+    },
   };
 }
 

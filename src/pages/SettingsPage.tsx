@@ -159,19 +159,19 @@ export default function SettingsPage() {
           <Toggle
             label="Light appearance"
             hint="RoForge is designed dark-first; light mode keeps the same blue accents on pale surfaces."
-            checked={user?.preferences.theme === 'light'}
+            checked={user?.preferences?.theme === 'light'}
             onChange={(next) => void updatePreferences({ theme: next ? 'light' : 'dark' })}
           />
           <Toggle
             label="Open properties panel by default"
             hint="The right-hand panel for asset info, generation settings and history."
-            checked={user?.preferences.propertiesOpen ?? true}
+            checked={user?.preferences?.propertiesOpen ?? true}
             onChange={(next) => void updatePreferences({ propertiesOpen: next })}
           />
           <Toggle
             label="Reduce motion"
             hint="Disables glows, pulses and transitions for a calmer interface."
-            checked={user?.preferences.reduceMotion ?? false}
+            checked={user?.preferences?.reduceMotion ?? false}
             onChange={(next) => void updatePreferences({ reduceMotion: next })}
           />
         </div>
