@@ -25,6 +25,17 @@ router.get('/assets', (req, res) => {
   res.json({ assets: items });
 });
 
+router.get('/assets/counts', (req, res) => {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const counts = {};
+  for (const asset of db().assets.filter((a) => a.userId === user.id)) {
+    const key = asset.projectId || 'none';
+    counts[key] = (counts[key] || 0) + 1;
+  }
+  res.json({ counts });
+});
+
 router.get('/assets/:assetId', (req, res) => {
   const user = requireUser(req, res);
   if (!user) return;

@@ -13,6 +13,9 @@ import {
   COOKIE,
 } from '../lib/auth.mjs';
 import { providerStatus } from '../lib/providers.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { UPLOAD_DIR } from '../lib/store.mjs';
 
 const router = express.Router();
 const isSecure = (req) => req.secure || String(req.headers['x-forwarded-proto'] || '').includes('https');
@@ -108,6 +111,42 @@ router.post('/password', (req, res) => {
   user.passwordHash = hashPassword(newPassword);
   save();
   res.json({ ok: true });
+});
+
+router.delete('/account', (req, res) => {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const data = db();
+  const userId = user.id;
+  const projects = new Set(data.projects.filter((p) => p.userId === userId).map((p) => p.id));
+  const conversations = new Set(data.conversations.filter((c) => c.userId === userId).map((c) => c.id));
+  const assets = data.assets.filter((a) => a.userId === userId);
+  const fileIds = new Set(assets.map((a) => a.fileId).filter(Boolean));
+  for (const conversation of data.conversations.filter((c) => c.userId === userId)) {
+    for (const message of conversation.messages || []) {
+      for (const attachment of message.attachments || []) if (attachment?.fileId) fileIds.add(attachment.fileId);
+    }
+  }
+  data.users = data.users.filter((u) => u.id !== userId);
+  data.sessions = data.sessions.filter((s) => s.userId !== userId);
+  data.projects = data.projects.filter((p) => !projects.has(p.id));
+  data.conversations = data.conversations.filter((c) => !conversations.has(c.id));
+  data.assets = data.assets.filter((a) => a.userId !== userId);
+  data.folders = (data.folders || []).filter((f) => f.userId !== userId);
+  data.skills = (data.skills || []).filter((s) => s.userId !== userId);
+  data.notifications = (data.notifications || []).filter((n) => n.userId !== userId);
+  data.pairings = (data.pairings || []).filter((p) => p.userId !== userId);
+  data.files = (data.files || []).filter((f) => !fileIds.has(f.fileId || f.id));
+  for (const fileId of fileIds) {
+    try {
+      fs.rmSync(path.join(UPLOAD_DIR, fileId), { force: true });
+    } catch {
+      /* already gone */
+    }
+  }
+  save();
+  res.setHeader('Set-Cookie', clearCookie(req));
+  res.status(204).end();
 });
 
 export { COOKIE };

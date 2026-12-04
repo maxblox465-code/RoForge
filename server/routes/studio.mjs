@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { db, now, save } from '../lib/store.mjs';
 import { requireUser } from '../lib/auth.mjs';
-import { createPairing, publicStatus, isConnected, callTool, notifyClients } from '../lib/studio.mjs';
+import { createPairing, claimPairing, publicStatus, isConnected, callTool, notifyClients } from '../lib/studio.mjs';
 
 const router = express.Router();
 
@@ -46,6 +46,23 @@ router.post('/test', async (req, res) => {
   }
 });
 
+router.post('/call', async (req, res) => {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const name = String(req.body?.name || '').trim();
+  if (!name) return res.status(400).json({ error: 'Provide the Studio tool name to run.' });
+  if (!isConnected(user.id)) {
+    return res.status(409).json({ error: 'RoForge Bridge is not connected, so no Studio tool can run.' });
+  }
+  const args = req.body?.args && typeof req.body.args === 'object' ? req.body.args : {};
+  try {
+    const result = await callTool(user.id, name.slice(0, 64), args);
+    res.json({ result });
+  } catch (err) {
+    res.status(502).json({ error: err?.message || 'The Studio tool call failed.' });
+  }
+});
+
 router.post('/disconnect', (req, res) => {
   const user = requireUser(req, res);
   if (!user) return;
@@ -54,6 +71,16 @@ router.post('/disconnect', (req, res) => {
   if (record) record.revokedAt = now();
   save();
   res.json({ ok: true, status: publicStatus(user.id) });
+});
+
+router.post('/bridge/claim', (req, res) => {
+  const code = String(req.body?.code || '').trim();
+  if (!code) return res.status(400).json({ error: 'Enter the pairing code shown in RoForge.' });
+  const pairing = claimPairing(code);
+  if (!pairing) {
+    return res.status(401).json({ error: 'That pairing code is unknown, already used or expired. Generate a new one in RoForge.' });
+  }
+  res.json({ token: pairing.token, expiresAt: pairing.expiresAt });
 });
 
 function bridgeManifest() {
