@@ -295,9 +295,133 @@ export function providerSizeFor(aspect = '1:1') {
   return IMAGE_SIZE_FOR_RATIO[aspect] || '1024x1024';
 }
 
-/** Generate images and return raw PNG buffers. */
-export async function generateImages({ prompt, aspect = '1:1', count = 1, signal, size }) {
+function dimsForAspect(aspect = '1:1') {
+  switch (aspect) {
+    case '16:9': return { width: 1024, height: 576 };
+    case '9:16': return { width: 576, height: 1024 };
+    case '4:3': return { width: 1024, height: 768 };
+    case '3:2': return { width: 1024, height: 683 };
+    default: return { width: 1024, height: 1024 };
+  }
+}
+
+/**
+ * FLUX.1-schnell renders best on a 1024px long edge with dimensions in
+ * multiples of 16, so presets are generated at that size and then resampled
+ * onto the exact Roblox canvas the user picked.
+ */
+export function generationSizeFor(width, height) {
+  const w = Math.max(1, Number(width) || 1);
+  const h = Math.max(1, Number(height) || 1);
+  const scale = 1024 / Math.max(w, h);
+  const snap = (value) => Math.min(1024, Math.max(64, Math.round((value * scale) / 16) * 16));
+  return { width: snap(w), height: snap(h) };
+}
+
+/** Resample generated art onto the exact preset canvas (150x150 gamepass, 512x512 icon, 1920x1080 thumbnail). */
+export async function fitImageToSize(buffer, { width, height, format = 'png' } = {}) {
+  const target = {
+    width: Math.max(1, Math.round(Number(width) || 1)),
+    height: Math.max(1, Math.round(Number(height) || 1)),
+  };
+  const wantJpeg = ['jpg', 'jpeg'].includes(String(format).toLowerCase());
+  try {
+    const { default: sharp } = await import('sharp');
+    const pipeline = sharp(buffer, { failOn: 'none' })
+      .rotate()
+      .resize(target.width, target.height, { fit: 'cover', position: 'attention' });
+    const out = wantJpeg
+      ? await pipeline.jpeg({ quality: 92, chromaSubsampling: '4:4:4' }).toBuffer()
+      : await pipeline.png({ compressionLevel: 9 }).toBuffer();
+    return { buffer: out, mime: wantJpeg ? 'image/jpeg' : 'image/png', width: target.width, height: target.height };
+  } catch (err) {
+    throw new ProviderError(
+      `The image was generated but could not be resized to ${target.width}x${target.height}: ${err?.message || err}`,
+      { code: 'image_resize_failed', status: 500 },
+    );
+  }
+}
+
+/** One Hugging Face Inference API render for black-forest-labs/FLUX.1-schnell. */
+async function huggingFaceImage({ cfg, prompt, width, height, signal }) {
+  const url = `${cfg.imageBase}/${cfg.imageModel}`;
+  const deadline = Date.now() + 170000;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const controller = new AbortController();
+    const budget = Math.max(30000, Math.min(120000, deadline - Date.now()));
+    const timer = setTimeout(() => controller.abort(new Error('provider timeout')), budget);
+    const onAbort = () => controller.abort(new Error('aborted'));
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${cfg.imageKey}`,
+          'content-type': 'application/json',
+          accept: 'image/png',
+        },
+        body: JSON.stringify({
+          inputs: prompt,
+          parameters: { width, height, num_inference_steps: 4, guidance_scale: 0 },
+        }),
+        signal: controller.signal,
+      });
+      const type = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.ok && type.startsWith('image/')) {
+        const ab = await res.arrayBuffer();
+        if (!ab.byteLength) {
+          throw new ProviderError('The image provider returned an empty image. Try again.', { code: 'no_images' });
+        }
+        return { buffer: Buffer.from(ab), mime: type.includes('jpeg') ? 'image/jpeg' : 'image/png' };
+      }
+      const text = await res.text().catch(() => '');
+      let payload = null;
+      try { payload = JSON.parse(text); } catch { /* body may be plain text */ }
+      // Cold start: Hugging Face answers 503 with an estimated loading time.
+      if ((res.status === 503 || res.status === 429) && attempt < 3) {
+        const estimate = Number(payload?.estimated_time);
+        const wait = Number.isFinite(estimate) ? Math.min(25000, Math.max(3000, estimate * 1000)) : 6000;
+        if (Date.now() + wait < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, wait));
+          continue;
+        }
+      }
+      const info = friendlyStatus(res.status, payload?.error || text);
+      throw new ProviderError(info.message, { ...info, status: res.status, detail: text.slice(0, 800) });
+    } catch (err) {
+      if (err instanceof ProviderError) throw err;
+      if (controller.signal.aborted) {
+        throw new ProviderError('The generation was stopped or timed out.', { code: 'aborted', status: 499 });
+      }
+      throw new ProviderError(`Could not reach the image provider: ${err?.message || err}`, { code: 'provider_unreachable', status: 502 });
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    }
+  }
+  throw new ProviderError('The image model is still starting up. Wait a few seconds, then retry.', { code: 'provider_unavailable', status: 503 });
+}
+
+/**
+ * Generate images. Returns raw buffers; when an exact canvas is requested the
+ * result is resampled to those pixels so Roblox accepts the asset as-is.
+ */
+export async function generateImages({ prompt, aspect = '1:1', count = 1, signal, size, width, height, format = 'png' }) {
   const cfg = assertImageConfigured();
+  const n = Math.max(1, Math.min(4, Number(count) || 1));
+  const target = width && height ? { width: Number(width), height: Number(height) } : null;
+
+  if (cfg.imageProvider === 'huggingface') {
+    const canvas = target || dimsForAspect(aspect);
+    const gen = generationSizeFor(canvas.width, canvas.height);
+    const out = [];
+    for (let index = 0; index < n; index += 1) {
+      const img = await huggingFaceImage({ cfg, prompt, width: gen.width, height: gen.height, signal });
+      out.push(target ? await fitImageToSize(img.buffer, { width: target.width, height: target.height, format }) : img);
+    }
+    return out;
+  }
+
   const res = await providerFetch(`${cfg.imageBase}/images/generations`, {
     apiKey: cfg.imageKey,
     signal,
@@ -305,7 +429,7 @@ export async function generateImages({ prompt, aspect = '1:1', count = 1, signal
     body: {
       model: cfg.imageModel,
       prompt,
-      n: Math.max(1, Math.min(4, Number(count) || 1)),
+      n,
       size: size || providerSizeFor(aspect),
     },
   });
@@ -325,7 +449,12 @@ export async function generateImages({ prompt, aspect = '1:1', count = 1, signal
   if (!out.length) {
     throw new ProviderError('The image provider returned no images. Try a shorter prompt or retry.', { code: 'no_images' });
   }
-  return out;
+  if (!target) return out;
+  const fitted = [];
+  for (const img of out) {
+    fitted.push(await fitImageToSize(img.buffer, { width: target.width, height: target.height, format }));
+  }
+  return fitted;
 }
 
 /** Video frame extraction via ffmpeg (installed in the runtime image). */
