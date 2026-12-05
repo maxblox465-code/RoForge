@@ -19,7 +19,7 @@ export interface User {
 
 export interface ProviderStatus {
   chat: { configured: boolean; model: string; endpoint: string; visionModel: string };
-  image: { configured: boolean; model: string; endpoint: string };
+  image: { configured: boolean; provider: string; model: string; endpoint: string; exactPresetSizes?: boolean };
   requiredEnvironment: string[];
   optionalEnvironment: string[];
 }
