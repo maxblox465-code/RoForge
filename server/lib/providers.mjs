@@ -359,19 +359,86 @@ function hfImageCandidates(cfg) {
   return [...new Set(urls)];
 }
 
+/**
+ * Hugging Face's OpenAI-compatible image endpoint lets the router pick whichever
+ * provider is currently serving the model, which survives providers retiring a
+ * model from their dedicated path.
+ */
+async function huggingFaceRouterImages({ cfg, prompt, width, height, signal }) {
+  const url = 'https://router.huggingface.co/v1/images/generations';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('provider timeout')), 120000);
+  const onAbort = () => controller.abort(new Error('aborted'));
+  if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${cfg.imageKey}`,
+        'content-type': 'application/json',
+        accept: 'application/json',
+      },
+      body: JSON.stringify({
+        model: cfg.imageModel,
+        prompt,
+        n: 1,
+        size: `${width}x${height}`,
+        response_format: 'b64_json',
+      }),
+      signal: controller.signal,
+    });
+    const text = await res.text().catch(() => '');
+    let payload = null;
+    try { payload = JSON.parse(text); } catch { /* plain text body */ }
+    if (!res.ok) {
+      const info = friendlyStatus(res.status, payload?.error?.message || payload?.error || text);
+      throw new ProviderError(info.message, { ...info, status: res.status, detail: text.slice(0, 800) });
+    }
+    const item = Array.isArray(payload?.data) ? payload.data[0] : null;
+    if (item?.b64_json) {
+      return { buffer: Buffer.from(item.b64_json, 'base64'), mime: 'image/png' };
+    }
+    if (item?.url) {
+      const img = await fetch(item.url);
+      if (!img.ok) {
+        throw new ProviderError('The provider returned an image link that could not be downloaded.', { code: 'no_images' });
+      }
+      const type = (img.headers.get('content-type') || 'image/png').toLowerCase();
+      return { buffer: Buffer.from(await img.arrayBuffer()), mime: type.includes('jpeg') ? 'image/jpeg' : 'image/png' };
+    }
+    throw new ProviderError('The image provider returned no image. Try again.', { code: 'no_images' });
+  } catch (err) {
+    if (err instanceof ProviderError) throw err;
+    if (controller.signal.aborted) {
+      throw new ProviderError('The generation was stopped or timed out.', { code: 'aborted', status: 499 });
+    }
+    throw new ProviderError(`Could not reach the image provider: ${err?.message || err}`, { code: 'provider_unreachable', status: 502 });
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+  }
+}
+
 /** One Hugging Face render, walking the serving providers until one works. */
 async function huggingFaceImage({ cfg, prompt, width, height, signal }) {
   const deadline = Date.now() + 170000;
   const rejected = [];
-  for (const url of hfImageCandidates(cfg)) {
+  const attempts = [
+    ['router auto-select', () => huggingFaceRouterImages({ cfg, prompt, width, height, signal })],
+    ...hfImageCandidates(cfg).map((url) => [
+      url.replace('https://router.huggingface.co/', ''),
+      () => huggingFaceRender({ url, cfg, prompt, width, height, signal, deadline }),
+    ]),
+  ];
+  for (const [label, run] of attempts) {
     try {
-      return await huggingFaceRender({ url, cfg, prompt, width, height, signal, deadline });
+      return await run();
     } catch (err) {
-      // 410/404: this provider no longer serves the model. 401/403: the token is
+      // 400/404/410: this provider does not serve the model. 401/403: the token is
       // not enabled for this provider. Either way, try the next endpoint.
       const status = err instanceof ProviderError ? err.status : 0;
-      if ([404, 410, 401, 403].includes(status)) {
-        rejected.push(`${url.replace('https://router.huggingface.co/', '')} (HTTP ${status})`);
+      if ([400, 401, 403, 404, 410].includes(status)) {
+        rejected.push(`${label} (HTTP ${status}: ${String(err.message).slice(0, 100)})`);
         continue;
       }
       throw err;
