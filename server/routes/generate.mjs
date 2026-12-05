@@ -1,5 +1,5 @@
 import express from 'express';
-import { db, save, now, readBinary } from '../lib/store.mjs';
+import { db, save, now, readBinary, id } from '../lib/store.mjs';
 import { requireUser } from '../lib/auth.mjs';
 import { completeJSON, completeChat, generateImages, providerConfig, providerStatus, ProviderError, assertImageConfigured, assertChatConfigured } from '../lib/providers.mjs';
 import {
@@ -68,19 +68,21 @@ router.get('/providers', (req, res) => {
   res.json({ providers: providerStatus(), imagePresets: IMAGE_PRESETS });
 });
 
-router.post('/generate/image', async (req, res) => {
-  const user = requireUser(req, res);
-  if (!user) return;
-  const prompt = String(req.body?.prompt || '').trim();
-  if (!prompt) return res.status(400).json({ error: 'Describe the image you want to generate.' });
-  const preset = String(req.body?.preset || 'thumbnail');
-  const presetDef = findImagePreset(preset);
-  const count = Math.max(1, Math.min(4, Number(req.body?.count) || 1));
-  const style = String(req.body?.style || '');
-  const projectId = projectIdFor(user, req.body?.projectId);
-  const tool = String(req.body?.tool || 'thumbnail');
+// Image renders take 5-30s, longer than the hosting edge keeps a single request open,
+// so generation runs as a job the client polls instead of one long-held HTTP request.
+const imageJobs = new Map();
+const IMAGE_JOB_TTL = 20 * 60 * 1000;
+
+function pruneImageJobs() {
+  const cutoff = Date.now() - IMAGE_JOB_TTL;
+  for (const [jobId, job] of imageJobs) {
+    if (job.createdAt < cutoff) imageJobs.delete(jobId);
+  }
+}
+
+async function runImageJob(job, params) {
+  const { user, prompt, presetDef, preset, style, projectId, tool, count, format } = params;
   try {
-    assertImageConfigured();
     const styledPrompt = [
       prompt,
       style ? `Visual style: ${style}.` : '',
@@ -90,7 +92,6 @@ router.post('/generate/image', async (req, res) => {
     ]
       .filter(Boolean)
       .join('\n');
-    const format = ['jpg', 'jpeg'].includes(String(req.body?.format || '').toLowerCase()) ? 'jpg' : 'png';
     const images = await generateImages({
       prompt: styledPrompt,
       aspect: presetDef.aspect,
@@ -122,10 +123,64 @@ router.post('/generate/image', async (req, res) => {
         },
       }),
     );
-    res.status(201).json({ assets: created.map(assetSummary) });
+    job.assets = created.map(assetSummary);
+    job.status = 'done';
   } catch (err) {
+    job.status = 'error';
+    job.error = err?.message || 'Image generation failed.';
+    job.code = err?.code || 'image_failed';
+    console.error('[image-job]', job.id, job.code, job.error);
+  } finally {
+    job.finishedAt = Date.now();
+  }
+}
+
+router.post('/generate/image', async (req, res) => {
+  const user = requireUser(req, res);
+  if (!user) return;
+  try {
+    const prompt = String(req.body?.prompt || '').trim();
+    if (!prompt) return res.status(400).json({ error: 'Describe the image you want to generate.' });
+    const preset = String(req.body?.preset || 'thumbnail');
+    const presetDef = findImagePreset(preset);
+    const count = Math.max(1, Math.min(4, Number(req.body?.count) || 1));
+    const style = String(req.body?.style || '');
+    const projectId = projectIdFor(user, req.body?.projectId);
+    const tool = String(req.body?.tool || 'thumbnail');
+    const format = ['jpg', 'jpeg'].includes(String(req.body?.format || '').toLowerCase()) ? 'jpg' : 'png';
+    assertImageConfigured();
+    pruneImageJobs();
+    const job = {
+      id: id('imgjob'),
+      userId: user.id,
+      status: 'pending',
+      assets: [],
+      error: null,
+      code: null,
+      createdAt: Date.now(),
+    };
+    imageJobs.set(job.id, job);
+    res.status(202).json({ job: { id: job.id, status: job.status } });
+    void runImageJob(job, { user, prompt, presetDef, preset, style, projectId, tool, count, format });
+  } catch (err) {
+    if (res.headersSent) {
+      console.error('[image-job] dispatch failed', err);
+      return;
+    }
     fail(res, err);
   }
+});
+
+router.get('/generate/image/jobs/:jobId', (req, res) => {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const job = imageJobs.get(String(req.params.jobId || ''));
+  if (!job || job.userId !== user.id) {
+    return res.status(404).json({ error: 'That generation job is no longer available.', code: 'job_not_found' });
+  }
+  res.json({
+    job: { id: job.id, status: job.status, assets: job.assets, error: job.error, code: job.code },
+  });
 });
 
 router.post('/generate/model', async (req, res) => {
