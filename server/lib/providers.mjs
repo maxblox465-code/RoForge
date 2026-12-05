@@ -347,17 +347,27 @@ export async function fitImageToSize(buffer, { width, height, format = 'png' } =
  * router's partner providers. Try each endpoint in order and use the first
  * one that actually returns an image.
  */
-function hfImageCandidates(cfg) {
-  const model = cfg.imageModel;
+function hfImageCandidates(cfg, model = cfg.imageModel) {
   const urls = [
-    `https://router.huggingface.co/fal-ai/models/${model}`,
     `https://router.huggingface.co/hf-inference/models/${model}`,
+    `https://router.huggingface.co/fal-ai/models/${model}`,
     `https://router.huggingface.co/wavespeed/models/${model}`,
-    'https://router.huggingface.co/fal-ai/models/black-forest-labs/FLUX.1-dev',
   ];
+  // Only the FLUX.1-schnell default gets the cross-provider FLUX.1-dev fallback;
+  // an explicitly configured IMAGE_MODEL is respected as written.
+  if (/FLUX\.1-schnell/i.test(model)) {
+    urls.push('https://router.huggingface.co/fal-ai/models/black-forest-labs/FLUX.1-dev');
+  }
   if (cfg.imageBase && !cfg.imageBase.includes('router.huggingface.co')) urls.unshift(`${cfg.imageBase}/${model}`);
   return [...new Set(urls)];
 }
+
+/**
+ * hf-inference still hosts Stable Diffusion 3 Medium even though it dropped
+ * FLUX.1-schnell, so generation can still succeed when a key is refused the
+ * FLUX models. The model that actually rendered is recorded on the asset.
+ */
+const FALLBACK_IMAGE_MODELS = ['stabilityai/stable-diffusion-3-medium-diffusers'];
 
 /**
  * Hugging Face's OpenAI-compatible image endpoint lets the router pick whichever
@@ -419,29 +429,34 @@ async function huggingFaceRouterImages({ cfg, prompt, width, height, signal }) {
   }
 }
 
-/** One Hugging Face render, walking the serving providers until one works. */
+/** One Hugging Face render, walking models and serving providers until one works. */
 async function huggingFaceImage({ cfg, prompt, width, height, signal }) {
   const deadline = Date.now() + 170000;
   const rejected = [];
-  const attempts = [
-    ['router auto-select', () => huggingFaceRouterImages({ cfg, prompt, width, height, signal })],
-    ...hfImageCandidates(cfg).map((url) => [
-      url.replace('https://router.huggingface.co/', ''),
-      () => huggingFaceRender({ url, cfg, prompt, width, height, signal, deadline }),
-    ]),
-  ];
-  for (const [label, run] of attempts) {
-    try {
-      return await run();
-    } catch (err) {
-      // 400/404/410: this provider does not serve the model. 401/403: the token is
-      // not enabled for this provider. Either way, try the next endpoint.
-      const status = err instanceof ProviderError ? err.status : 0;
-      if ([400, 401, 403, 404, 410].includes(status)) {
-        rejected.push(`${label} (HTTP ${status}: ${String(err.message).slice(0, 100)})`);
-        continue;
+  const models = [cfg.imageModel, ...FALLBACK_IMAGE_MODELS.filter((m) => m !== cfg.imageModel)];
+  for (const model of models) {
+    const modelCfg = { ...cfg, imageModel: model };
+    const attempts = [
+      ['router auto-select', () => huggingFaceRouterImages({ cfg: modelCfg, prompt, width, height, signal })],
+      ...hfImageCandidates(modelCfg, model).map((url) => [
+        url.replace('https://router.huggingface.co/', ''),
+        () => huggingFaceRender({ url, cfg: modelCfg, prompt, width, height, signal, deadline }),
+      ]),
+    ];
+    for (const [label, run] of attempts) {
+      try {
+        const out = await run();
+        return { ...out, model };
+      } catch (err) {
+        // 400/404/410: this provider does not serve the model. 401/403: the token is
+        // not enabled for this provider. Either way, try the next endpoint.
+        const status = err instanceof ProviderError ? err.status : 0;
+        if ([400, 401, 403, 404, 410].includes(status)) {
+          rejected.push(`${model} via ${label} (HTTP ${status}: ${String(err.message).slice(0, 90)})`);
+          continue;
+        }
+        throw err;
       }
-      throw err;
     }
   }
   throw new ProviderError(
@@ -471,7 +486,10 @@ async function huggingFaceRender({ url, cfg, prompt, width, height, signal, dead
         },
         body: JSON.stringify({
           inputs: prompt,
-          parameters: { width, height, num_inference_steps: 4, guidance_scale: 0 },
+          // FLUX-schnell runs at 4 steps with no guidance; SD3 needs a normal sampler.
+          parameters: /flux/i.test(cfg.imageModel)
+            ? { width, height, num_inference_steps: 4, guidance_scale: 0 }
+            : { width, height, num_inference_steps: 28, guidance_scale: 3.5 },
         }),
         signal: controller.signal,
       });
@@ -526,7 +544,12 @@ export async function generateImages({ prompt, aspect = '1:1', count = 1, signal
     const out = [];
     for (let index = 0; index < n; index += 1) {
       const img = await huggingFaceImage({ cfg, prompt, width: gen.width, height: gen.height, signal });
-      out.push(target ? await fitImageToSize(img.buffer, { width: target.width, height: target.height, format }) : img);
+      if (!target) {
+        out.push(img);
+        continue;
+      }
+      const fitted = await fitImageToSize(img.buffer, { width: target.width, height: target.height, format });
+      out.push({ ...fitted, model: img.model });
     }
     return out;
   }
