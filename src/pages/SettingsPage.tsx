@@ -97,7 +97,7 @@ export default function SettingsPage() {
     }
   };
 
-  const providerRows: { key: string; label: string; note: string; info?: { configured: boolean; model: string } }[] = [
+  const providerRows: { key: string; label: string; note: string; info?: { configured: boolean; model: string; provider?: string } }[] = [
     {
       key: 'chat',
       label: 'Language / chat',
@@ -107,8 +107,10 @@ export default function SettingsPage() {
     {
       key: 'image',
       label: 'Image generation',
-      note: 'Thumbnails, icons, gamepasses and textures.',
-      info: providers ? { configured: providers.image.configured, model: providers.image.model } : undefined,
+      note: 'Hugging Face FLUX.1-schnell — thumbnails, icons, gamepasses and textures, resampled to the exact Roblox canvas.',
+      info: providers
+        ? { configured: providers.image.configured, model: providers.image.model, provider: providers.image.provider }
+        : undefined,
     },
     {
       key: 'vision',
@@ -194,6 +196,7 @@ export default function SettingsPage() {
                     <span className="tiny muted">{row.note}</span>
                   </div>
                   <div className="row" style={{ gap: 8 }}>
+                    {info?.provider && <span className="pill tiny">{info.provider}</span>}
                     {info?.model && <span className="tiny mono muted">{info.model}</span>}
                     {info ? (
                       <span className={`pill tiny ${info.configured ? 'ok' : 'warn'}`}>
@@ -211,7 +214,9 @@ export default function SettingsPage() {
           <Spinner label="Reading provider status…" />
         )}
         <p className="tiny muted">
-          Environment names: {providers?.requiredEnvironment?.join(', ') || 'AI_TEXT_API_KEY, AI_IMAGE_API_KEY'}
+          Environment names: {providers?.requiredEnvironment?.join(', ') || 'OPENAI_API_KEY, IMAGE_API_KEY'} — image work
+          also accepts HUGGINGFACE_API_KEY or HF_TOKEN. Set IMAGE_PROVIDER=openai to use an OpenAI-compatible image
+          endpoint instead of FLUX.
         </p>
       </Card>
 
