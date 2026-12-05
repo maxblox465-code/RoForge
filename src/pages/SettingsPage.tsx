@@ -214,9 +214,10 @@ export default function SettingsPage() {
           <Spinner label="Reading provider status…" />
         )}
         <p className="tiny muted">
-          Environment names: {providers?.requiredEnvironment?.join(', ') || 'OPENAI_API_KEY, IMAGE_API_KEY'} — image work
-          also accepts HUGGINGFACE_API_KEY or HF_TOKEN. Set IMAGE_PROVIDER=openai to use an OpenAI-compatible image
-          endpoint instead of FLUX.
+          Environment names: {providers?.requiredEnvironment?.join(', ') || 'OPENAI_API_KEY'} — image generation runs on
+          keyless Pollinations.ai by default, so Roblox icons render without an image key or credits. Set
+          IMAGE_PROVIDER=huggingface (IMAGE_API_KEY / HUGGINGFACE_API_KEY / HF_TOKEN) or IMAGE_PROVIDER=openai to use a
+          keyed image endpoint instead.
         </p>
       </Card>
 

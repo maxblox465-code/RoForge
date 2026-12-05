@@ -14,7 +14,7 @@ import {
   normalizeAnimationSpec,
 } from '../server/lib/generators.mjs';
 import { ALL_TEMPLATES, TEMPLATE_CATEGORIES, findTemplate, findImagePreset, IMAGE_PRESET_LIST, IMAGE_PRESETS } from '../server/lib/templates.mjs';
-import { generationSizeFor, fitImageToSize, providerConfig } from '../server/lib/providers.mjs';
+import { generationSizeFor, pollinationsSizeFor, fitImageToSize, providerConfig } from '../server/lib/providers.mjs';
 
 const results = [];
 function check(name, fn) {
@@ -139,28 +139,68 @@ check('every image preset id resolves for the generation route', () => {
   assert.equal(findImagePreset(undefined).id, 'thumbnail');
 });
 
-check('image provider defaults to Hugging Face FLUX.1-schnell', () => {
+check('image provider defaults to keyless Pollinations.ai', () => {
   const saved = {
     IMAGE_PROVIDER: process.env.IMAGE_PROVIDER,
     IMAGE_BASE_URL: process.env.IMAGE_BASE_URL,
     IMAGE_MODEL: process.env.IMAGE_MODEL,
     IMAGE_API_KEY: process.env.IMAGE_API_KEY,
+    HUGGINGFACE_API_KEY: process.env.HUGGINGFACE_API_KEY,
+    HF_TOKEN: process.env.HF_TOKEN,
   };
   delete process.env.IMAGE_PROVIDER;
   delete process.env.IMAGE_BASE_URL;
   delete process.env.IMAGE_MODEL;
+  delete process.env.IMAGE_API_KEY;
+  delete process.env.HUGGINGFACE_API_KEY;
+  delete process.env.HF_TOKEN;
+  try {
+    // No image credential at all: Roblox art must still be generatable.
+    const cfg = providerConfig();
+    assert.equal(cfg.imageProvider, 'pollinations');
+    assert.equal(cfg.imageModel, 'flux');
+    assert.ok(cfg.imageBase.includes('pollinations'), `unexpected endpoint ${cfg.imageBase}`);
+    assert.equal(cfg.imageConfigured, true, 'Pollinations must not require IMAGE_API_KEY');
+    assert.equal(cfg.imageKeyless, true);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+check('explicit IMAGE_PROVIDER=huggingface still opts into the keyed FLUX path', () => {
+  const savedProvider = process.env.IMAGE_PROVIDER;
+  const savedKey = process.env.IMAGE_API_KEY;
+  process.env.IMAGE_PROVIDER = 'huggingface';
   process.env.IMAGE_API_KEY = 'hf_test_token';
   try {
     const cfg = providerConfig();
     assert.equal(cfg.imageProvider, 'huggingface');
     assert.equal(cfg.imageModel, 'black-forest-labs/FLUX.1-schnell');
     assert.ok(cfg.imageBase.includes('huggingface.co'), `unexpected endpoint ${cfg.imageBase}`);
-    assert.equal(cfg.imageConfigured, true);
   } finally {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
+    if (savedProvider === undefined) delete process.env.IMAGE_PROVIDER;
+    else process.env.IMAGE_PROVIDER = savedProvider;
+    if (savedKey === undefined) delete process.env.IMAGE_API_KEY;
+    else process.env.IMAGE_API_KEY = savedKey;
+  }
+});
+
+// A gamepass icon is requested at the documented 512px Pollinations canvas and
+// then resampled to exactly 150x150.
+check('Pollinations requests a 512px canvas that keeps the preset aspect', () => {
+  assert.deepEqual(pollinationsSizeFor(150, 150), { width: 512, height: 512 });
+  const thumb = pollinationsSizeFor(1920, 1080);
+  assert.equal(thumb.width, 512);
+  assert.equal(thumb.height, 288);
+  for (const [w, h] of [[150, 150], [512, 512], [1920, 1080], [1080, 1920]]) {
+    const gen = pollinationsSizeFor(w, h);
+    assert.equal(gen.width % 16, 0, `${w}x${h} width ${gen.width} is not a multiple of 16`);
+    assert.equal(gen.height % 16, 0, `${w}x${h} height ${gen.height} is not a multiple of 16`);
+    assert.ok(gen.width <= 512 && gen.height <= 512, `${w}x${h} exceeded the 512px canvas`);
+    assert.ok(Math.abs(gen.width / gen.height - w / h) < 0.08, `${w}x${h} aspect ratio drifted`);
   }
 });
 
