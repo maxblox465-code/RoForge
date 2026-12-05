@@ -14,6 +14,7 @@ import {
   normalizeAnimationSpec,
 } from '../server/lib/generators.mjs';
 import { ALL_TEMPLATES, TEMPLATE_CATEGORIES, findTemplate, IMAGE_PRESETS } from '../server/lib/templates.mjs';
+import { generationSizeFor, fitImageToSize, providerConfig } from '../server/lib/providers.mjs';
 
 const results = [];
 function check(name, fn) {
@@ -126,6 +127,64 @@ check('Roblox image presets carry the official dimensions', () => {
   assert.equal(IMAGE_PRESETS.icon.width, 512);
   assert.equal(IMAGE_PRESETS.gamepass.width, 150);
 });
+
+check('image provider defaults to Hugging Face FLUX.1-schnell', () => {
+  const saved = {
+    IMAGE_PROVIDER: process.env.IMAGE_PROVIDER,
+    IMAGE_BASE_URL: process.env.IMAGE_BASE_URL,
+    IMAGE_MODEL: process.env.IMAGE_MODEL,
+    IMAGE_API_KEY: process.env.IMAGE_API_KEY,
+  };
+  delete process.env.IMAGE_PROVIDER;
+  delete process.env.IMAGE_BASE_URL;
+  delete process.env.IMAGE_MODEL;
+  process.env.IMAGE_API_KEY = 'hf_test_token';
+  try {
+    const cfg = providerConfig();
+    assert.equal(cfg.imageProvider, 'huggingface');
+    assert.equal(cfg.imageModel, 'black-forest-labs/FLUX.1-schnell');
+    assert.ok(cfg.imageBase.includes('huggingface.co'), `unexpected endpoint ${cfg.imageBase}`);
+    assert.equal(cfg.imageConfigured, true);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+check('FLUX generation sizes stay on a 1024px canvas in multiples of 16', () => {
+  for (const [w, h] of [[150, 150], [512, 512], [1920, 1080], [1024, 1024], [768, 432]]) {
+    const gen = generationSizeFor(w, h);
+    assert.equal(gen.width % 16, 0, `${w}x${h} width ${gen.width} is not a multiple of 16`);
+    assert.equal(gen.height % 16, 0, `${w}x${h} height ${gen.height} is not a multiple of 16`);
+    assert.ok(gen.width <= 1024 && gen.height <= 1024, `${w}x${h} exceeded the 1024px limit`);
+    assert.ok(gen.width >= 64 && gen.height >= 64, `${w}x${h} produced a canvas that is too small`);
+    assert.ok(Math.abs(gen.width / gen.height - w / h) < 0.08, `${w}x${h} aspect ratio drifted`);
+  }
+});
+
+// The resize step is what puts a gamepass icon on exactly 150x150 and a
+// thumbnail on exactly 1920x1080 instead of a model-native 1024px canvas.
+try {
+  const { default: sharp } = await import('sharp');
+  const source = await sharp({ create: { width: 1024, height: 1024, channels: 3, background: '#1d4ed8' } })
+    .png()
+    .toBuffer();
+  const gamepass = await fitImageToSize(source, { width: 150, height: 150, format: 'png' });
+  const gamepassMeta = await sharp(gamepass.buffer).metadata();
+  assert.equal(gamepassMeta.width, 150);
+  assert.equal(gamepassMeta.height, 150);
+  assert.equal(gamepass.mime, 'image/png');
+  const thumb = await fitImageToSize(source, { width: 1920, height: 1080, format: 'jpg' });
+  const thumbMeta = await sharp(thumb.buffer).metadata();
+  assert.equal(thumbMeta.width, 1920);
+  assert.equal(thumbMeta.height, 1080);
+  assert.equal(thumbMeta.format, 'jpeg');
+  results.push({ name: 'generated art is resampled to exact Roblox preset sizes', ok: true });
+} catch (err) {
+  results.push({ name: 'generated art is resampled to exact Roblox preset sizes', ok: false, error: err.message });
+}
 
 const failed = results.filter((r) => !r.ok);
 for (const result of results) {

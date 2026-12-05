@@ -90,7 +90,16 @@ router.post('/generate/image', async (req, res) => {
     ]
       .filter(Boolean)
       .join('\n');
-    const images = await generateImages({ prompt: styledPrompt, aspect: presetDef.aspect, count });
+    const format = ['jpg', 'jpeg'].includes(String(req.body?.format || '').toLowerCase()) ? 'jpg' : 'png';
+    const images = await generateImages({
+      prompt: styledPrompt,
+      aspect: presetDef.aspect,
+      count,
+      width: presetDef.width,
+      height: presetDef.height,
+      format,
+    });
+    const imageStatus = providerStatus().image;
     const created = images.map((img, index) =>
       createImageAsset({
         userId: user.id,
@@ -98,11 +107,19 @@ router.post('/generate/image', async (req, res) => {
         buffer: img.buffer,
         mime: img.mime,
         prompt,
-        provider: providerConfig().imageModel,
+        provider: imageStatus.model,
         title: `${sanitizeName(prompt.split(/[.\n]/)[0]).slice(0, 40)} ${index + 1}`,
         preset,
         tool,
-        meta: { style, preset: presetDef.label, width: presetDef.width, height: presetDef.height, revisedPrompt: img.revisedPrompt || '' },
+        meta: {
+          style,
+          preset: presetDef.label,
+          width: presetDef.width,
+          height: presetDef.height,
+          format,
+          provider: imageStatus.provider,
+          revisedPrompt: img.revisedPrompt || '',
+        },
       }),
     );
     res.status(201).json({ assets: created.map(assetSummary) });

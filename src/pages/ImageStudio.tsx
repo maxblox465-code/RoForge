@@ -230,6 +230,7 @@ export default function ImageStudio({ tool }: { tool: ToolId }) {
         style,
         count,
         tool,
+        format,
         projectId: activeProjectId,
       });
       setResults(data.assets);
