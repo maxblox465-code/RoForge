@@ -341,10 +341,49 @@ export async function fitImageToSize(buffer, { width, height, format = 'png' } =
   }
 }
 
-/** One Hugging Face Inference API render for black-forest-labs/FLUX.1-schnell. */
+/**
+ * Hugging Face retired black-forest-labs/FLUX.1-schnell from the shared
+ * hf-inference provider (HTTP 410), while the model is still served by the
+ * router's partner providers. Try each endpoint in order and use the first
+ * one that actually returns an image.
+ */
+function hfImageCandidates(cfg) {
+  const model = cfg.imageModel;
+  const urls = [
+    `https://router.huggingface.co/fal-ai/models/${model}`,
+    `https://router.huggingface.co/hf-inference/models/${model}`,
+    `https://router.huggingface.co/wavespeed/models/${model}`,
+    'https://router.huggingface.co/fal-ai/models/black-forest-labs/FLUX.1-dev',
+  ];
+  if (cfg.imageBase && !cfg.imageBase.includes('router.huggingface.co')) urls.unshift(`${cfg.imageBase}/${model}`);
+  return [...new Set(urls)];
+}
+
+/** One Hugging Face render, walking the serving providers until one works. */
 async function huggingFaceImage({ cfg, prompt, width, height, signal }) {
-  const url = `${cfg.imageBase}/${cfg.imageModel}`;
   const deadline = Date.now() + 170000;
+  const rejected = [];
+  for (const url of hfImageCandidates(cfg)) {
+    try {
+      return await huggingFaceRender({ url, cfg, prompt, width, height, signal, deadline });
+    } catch (err) {
+      // 410/404: this provider no longer serves the model. 401/403: the token is
+      // not enabled for this provider. Either way, try the next endpoint.
+      const status = err instanceof ProviderError ? err.status : 0;
+      if ([404, 410, 401, 403].includes(status)) {
+        rejected.push(`${url.replace('https://router.huggingface.co/', '')} (HTTP ${status})`);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new ProviderError(
+    `Hugging Face could not serve ${cfg.imageModel} from any available provider: ${rejected.join(', ')}. Check that IMAGE_API_KEY has Inference Providers permission, or set IMAGE_MODEL to a model your token can use.`,
+    { code: 'image_model_unavailable', status: 503 },
+  );
+}
+
+async function huggingFaceRender({ url, cfg, prompt, width, height, signal, deadline }) {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     const controller = new AbortController();
     const budget = Math.max(30000, Math.min(120000, deadline - Date.now()));
