@@ -1,4 +1,4 @@
-import type { ChatStreamEvent, Attachment } from './types';
+import type { ChatStreamEvent, Attachment, Asset } from './types';
 
 export class ApiError extends Error {
   code: string;
@@ -43,6 +43,37 @@ export const post = <T>(path: string, body?: unknown) =>
 export const patch = <T>(path: string, body?: unknown) =>
   api<T>(path, { method: 'PATCH', body: body === undefined ? undefined : JSON.stringify(body) });
 export const del = <T>(path: string) => api<T>(path, { method: 'DELETE' });
+
+export interface ImageJob {
+  id: string;
+  status: 'pending' | 'done' | 'error';
+  assets: Asset[];
+  error: string | null;
+  code: string | null;
+}
+
+/**
+ * Image renders take longer than a single proxy request stays open, so the server
+ * accepts the job immediately and we poll until the artwork is stored.
+ */
+export async function generateImageAssets(payload: Record<string, unknown>): Promise<Asset[]> {
+  const started = await post<{ job: { id: string } }>('/generate/image', payload);
+  const jobId = started.job.id;
+  const deadline = Date.now() + 240_000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const { job } = await get<{ job: ImageJob }>(`/generate/image/jobs/${jobId}`);
+    if (job.status === 'done') return job.assets;
+    if (job.status === 'error') {
+      throw new ApiError(job.error || 'Image generation failed.', 502, job.code || 'image_failed');
+    }
+  }
+  throw new ApiError(
+    'The render is still running. Check the Asset Library in a moment.',
+    504,
+    'image_timeout',
+  );
+}
 
 export interface UploadedFile {
   fileId: string;

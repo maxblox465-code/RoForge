@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp, get, patch, del, post, withProject } from '../state/AppContext';
 import { Button, Card, Chip, EmptyState, ErrorNote, Field, KindBadge, SectionHead, Spinner } from '../components/ui';
 import { Icon } from '../components/Icons';
-import { fileUrl, triggerDownload, uploadFile } from '../lib/api';
+import { fileUrl, generateImageAssets, triggerDownload, uploadFile } from '../lib/api';
 import { timeAgo } from '../lib/media';
 import type { Asset, ImagePreset } from '../lib/types';
 
@@ -224,7 +224,7 @@ export default function ImageStudio({ tool }: { tool: ToolId }) {
     setError(null);
     try {
       const fullPrompt = [base, refAnalysis ? `Match this reference: ${refAnalysis}` : ''].filter(Boolean).join('\n');
-      const data = await post<{ assets: Asset[] }>('/generate/image', {
+      const assets = await generateImageAssets({
         prompt: fullPrompt,
         preset,
         style,
@@ -233,9 +233,9 @@ export default function ImageStudio({ tool }: { tool: ToolId }) {
         format,
         projectId: activeProjectId,
       });
-      setResults(data.assets);
+      setResults(assets);
       bumpAssets();
-      toast(`${data.assets.length} image${data.assets.length === 1 ? '' : 's'} generated.`, 'ok');
+      toast(`${assets.length} image${assets.length === 1 ? '' : 's'} generated.`, 'ok');
     } catch (err) {
       setError((err as Error).message || 'Image generation failed.');
     } finally {
