@@ -1,18 +1,42 @@
 /**
  * End-to-end image flow check (keyless Pollinations.ai).
  *
- * Exercises the real user path against a locally started server:
+ * Boots the real server on a throwaway data dir, then exercises the full user path:
  *   register -> POST /api/generate/image -> poll the job -> GET /api/files/:fileId
  * and asserts the delivered file is a real PNG at the exact Roblox canvas.
  *
  * Run with: npm run check:image
+ * Point it at a live deployment instead: CHECK_BASE=https://... node scripts/check-image-flow.mjs
  */
-const BASE = process.env.CHECK_BASE || 'http://127.0.0.1:3000';
+import { spawn } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const PORT = Number(process.env.CHECK_PORT || 3210);
+const BASE = process.env.CHECK_BASE || `http://127.0.0.1:${PORT}`;
+
+let server = null;
+let serverLog = '';
+
+const stopServer = () => {
+  if (server && !server.killed) {
+    server.kill('SIGTERM');
+    server = null;
+  }
+};
+
+const fail = (message) => {
+  console.log(`FAIL  ${message}`);
+  if (serverLog.trim()) console.log(`--- server output ---\n${serverLog.trim()}\n---------------------`);
+  stopServer();
+  process.exit(1);
+};
 
 let cookie = '';
 
-const call = async (path, opts = {}) => {
-  const res = await fetch(BASE + path, {
+const call = async (requestPath, opts = {}) => {
+  const res = await fetch(BASE + requestPath, {
     ...opts,
     headers: {
       'content-type': 'application/json',
@@ -32,10 +56,36 @@ const call = async (path, opts = {}) => {
   return { status: res.status, json, text };
 };
 
-const fail = (message) => {
-  console.log(`FAIL  ${message}`);
-  process.exit(1);
-};
+if (!process.env.CHECK_BASE) {
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), 'roforge-check-'));
+  server = spawn(process.execPath, ['server/index.mjs'], {
+    env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, NODE_ENV: 'test' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const collect = (chunk) => {
+    serverLog += String(chunk);
+    if (serverLog.length > 6000) serverLog = serverLog.slice(-6000);
+  };
+  server.stdout.on('data', collect);
+  server.stderr.on('data', collect);
+  server.on('exit', (code) => collect(`\n[server exited with code ${code}]\n`));
+
+  const deadline = Date.now() + 25000;
+  let up = false;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`${BASE}/api/providers`);
+      if (res.ok) {
+        up = true;
+        break;
+      }
+    } catch {
+      /* server still booting */
+    }
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  if (!up) fail(`server did not become ready on ${BASE}`);
+}
 
 const register = await call('/api/auth/register', {
   method: 'POST',
@@ -80,7 +130,7 @@ if (asset.meta?.provider !== 'pollinations') fail(`asset recorded provider ${ass
 const file = await fetch(`${BASE}/api/files/${asset.fileId}`, { headers: cookie ? { cookie } : {} });
 if (!file.ok) {
   const body = await file.text().catch(() => '');
-  fail(`file fetch returned ${file.status}: ${body.slice(0, 300)}`);
+  fail(`file fetch returned ${file.status}: ${body.slice(0, 400)}`);
 }
 const buffer = Buffer.from(await file.arrayBuffer());
 const isPng = buffer.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
@@ -91,3 +141,4 @@ if (width !== 150 || height !== 150) fail(`delivered PNG is ${width}x${height}, 
 if (buffer.length < 2000) fail(`delivered PNG is suspiciously small (${buffer.length} bytes)`);
 
 console.log(`PASS  keyless Pollinations gamepass icon: ${width}x${height}, ${buffer.length} bytes, asset ${asset.id}`);
+stopServer();
