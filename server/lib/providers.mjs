@@ -445,8 +445,12 @@ async function huggingFaceImage({ cfg, prompt, width, height, signal }) {
     }
   }
   throw new ProviderError(
-    `Hugging Face could not serve ${cfg.imageModel} from any available provider: ${rejected.join(', ')}. Check that IMAGE_API_KEY has Inference Providers permission, or set IMAGE_MODEL to a model your token can use.`,
-    { code: 'image_model_unavailable', status: 503 },
+    'Hugging Face did not grant this API key access to the image model. Open huggingface.co → Settings → Inference Providers, enable a provider for your account, then retry. You can also point IMAGE_MODEL at a model your key can use.',
+    {
+      code: 'image_model_unavailable',
+      status: 503,
+      detail: `Model ${cfg.imageModel} was refused by every provider: ${rejected.join(' | ')}`,
+    },
   );
 }
 
