@@ -12,10 +12,12 @@ const SCHEMA = () => ({
   version: 1,
   users: [],
   sessions: [],
+  pairings: [],
   projects: [],
   conversations: [],
   messages: [],
   assets: [],
+  uploads: [],
   folders: [],
   skills: [],
   templates: [],
@@ -24,12 +26,17 @@ const SCHEMA = () => ({
 let state = SCHEMA();
 
 function load() {
+  const base = SCHEMA();
   try {
     const raw = fs.readFileSync(DB_PATH, 'utf8');
     const parsed = JSON.parse(raw);
-    state = { ...SCHEMA(), ...parsed };
+    state = { ...base, ...parsed };
   } catch {
-    state = SCHEMA();
+    state = base;
+  }
+  // Older database files predate some collections; never let a route hit undefined.
+  for (const key of Object.keys(base)) {
+    if (Array.isArray(base[key]) && !Array.isArray(state[key])) state[key] = [];
   }
 }
 
