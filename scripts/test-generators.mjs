@@ -13,7 +13,7 @@ import {
   normalizeModelSpec,
   normalizeAnimationSpec,
 } from '../server/lib/generators.mjs';
-import { ALL_TEMPLATES, TEMPLATE_CATEGORIES, findTemplate, IMAGE_PRESETS } from '../server/lib/templates.mjs';
+import { ALL_TEMPLATES, TEMPLATE_CATEGORIES, findTemplate, findImagePreset, IMAGE_PRESET_LIST, IMAGE_PRESETS } from '../server/lib/templates.mjs';
 import { generationSizeFor, fitImageToSize, providerConfig } from '../server/lib/providers.mjs';
 
 const results = [];
@@ -126,6 +126,17 @@ check('Roblox image presets carry the official dimensions', () => {
   assert.equal(IMAGE_PRESETS.thumbnail.height, 1080);
   assert.equal(IMAGE_PRESETS.icon.width, 512);
   assert.equal(IMAGE_PRESETS.gamepass.width, 150);
+});
+
+check('every image preset id resolves for the generation route', () => {
+  for (const preset of IMAGE_PRESET_LIST) {
+    const resolved = findImagePreset(preset.id);
+    assert.equal(resolved.id, preset.id, `preset ${preset.id} did not resolve`);
+    assert.ok(resolved.width > 0 && resolved.height > 0, `preset ${preset.id} has no canvas`);
+  }
+  assert.equal(findImagePreset('gamepass').width, 150);
+  assert.equal(findImagePreset('nope').id, 'thumbnail', 'unknown presets should fall back to the thumbnail');
+  assert.equal(findImagePreset(undefined).id, 'thumbnail');
 });
 
 check('image provider defaults to Hugging Face FLUX.1-schnell', () => {

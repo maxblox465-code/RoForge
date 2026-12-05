@@ -863,3 +863,11 @@ export function templatesForCategory(category) {
 export function findTemplate(id) {
   return ALL_TEMPLATES.find((t) => t.id === id) || null;
 }
+
+/** IMAGE_PRESETS is keyed by preset id; this resolves a preset or falls back to the thumbnail. */
+export const IMAGE_PRESET_LIST = Object.values(IMAGE_PRESETS);
+
+export function findImagePreset(id) {
+  const key = String(id || '').trim();
+  return IMAGE_PRESET_LIST.find((p) => p.id === key) || IMAGE_PRESETS[key] || IMAGE_PRESET_LIST[0];
+}

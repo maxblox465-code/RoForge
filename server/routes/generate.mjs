@@ -12,7 +12,7 @@ import {
   assetSummary,
   sanitizeName,
 } from '../lib/spec.mjs';
-import { findTemplate, IMAGE_PRESETS } from '../lib/templates.mjs';
+import { findTemplate, findImagePreset, IMAGE_PRESETS } from '../lib/templates.mjs';
 import { normalizeModelSpec, normalizeUITree, normalizeAnimationSpec } from '../lib/generators.mjs';
 
 const router = express.Router();
@@ -74,7 +74,7 @@ router.post('/generate/image', async (req, res) => {
   const prompt = String(req.body?.prompt || '').trim();
   if (!prompt) return res.status(400).json({ error: 'Describe the image you want to generate.' });
   const preset = String(req.body?.preset || 'thumbnail');
-  const presetDef = IMAGE_PRESETS.find((p) => p.id === preset) || IMAGE_PRESETS[0];
+  const presetDef = findImagePreset(preset);
   const count = Math.max(1, Math.min(4, Number(req.body?.count) || 1));
   const style = String(req.body?.style || '');
   const projectId = projectIdFor(user, req.body?.projectId);
@@ -84,7 +84,7 @@ router.post('/generate/image', async (req, res) => {
     const styledPrompt = [
       prompt,
       style ? `Visual style: ${style}.` : '',
-      `Composition for ${presetDef.label} (${presetDef.width}x${presetDef.height}, ${presetDef.ratio}): ${presetDef.composition}`,
+      `Composition for ${presetDef.label} (${presetDef.width}x${presetDef.height}, ${presetDef.aspect}): ${presetDef.composition}`,
       presetDef.guidance,
       'Roblox promotional art quality, clean readable focal point, no watermark, no text artifacts unless requested.',
     ]
