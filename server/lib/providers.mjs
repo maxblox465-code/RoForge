@@ -7,6 +7,9 @@
  */
 
 const DEFAULT_BASE = 'https://api.openai.com/v1';
+// Hugging Face Inference API (router) — FLUX.1-schnell is the default image model.
+const HF_IMAGE_BASE = 'https://router.huggingface.co/hf-inference/models';
+const HF_IMAGE_MODEL = 'black-forest-labs/FLUX.1-schnell';
 
 export class ProviderError extends Error {
   constructor(message, { code = 'provider_error', status = 502, detail = '' } = {}) {
@@ -28,15 +31,35 @@ export function providerConfig() {
   const chatModel = process.env.AI_MODEL || process.env.OPENAI_MODEL || 'gpt-4.1-mini';
   const visionModel = process.env.AI_VISION_MODEL || chatModel;
 
-  const imageKey = process.env.IMAGE_API_KEY || chatKey;
-  const imageBase = (process.env.IMAGE_BASE_URL || chatBase).replace(/\/+$/, '');
-  const imageModel = process.env.IMAGE_MODEL || 'gpt-image-1';
+  const imageBaseEnv = (process.env.IMAGE_BASE_URL || '').trim().replace(/\/+$/, '');
+  const imageModelEnv = (process.env.IMAGE_MODEL || '').trim();
+  const imageKeyEnv = (
+    process.env.IMAGE_API_KEY ||
+    process.env.HUGGINGFACE_API_KEY ||
+    process.env.HF_TOKEN ||
+    ''
+  ).trim();
+
+  // Image work defaults to Hugging Face FLUX. An OpenAI-compatible image
+  // endpoint can still be selected with IMAGE_PROVIDER=openai.
+  let imageProvider = (process.env.IMAGE_PROVIDER || '').trim().toLowerCase();
+  if (!imageProvider) {
+    if (imageBaseEnv) imageProvider = /huggingface\.co/i.test(imageBaseEnv) ? 'huggingface' : 'openai';
+    else if (imageKeyEnv) imageProvider = 'huggingface';
+    else if (imageModelEnv.includes('/')) imageProvider = 'huggingface';
+    else imageProvider = chatKey ? 'openai' : 'huggingface';
+  }
+  const huggingFace = imageProvider === 'huggingface';
+  const imageKey = huggingFace ? imageKeyEnv : imageKeyEnv || chatKey;
+  const imageBase = imageBaseEnv || (huggingFace ? HF_IMAGE_BASE : chatBase);
+  const imageModel = imageModelEnv || (huggingFace ? HF_IMAGE_MODEL : 'gpt-image-1');
 
   return {
     chatKey,
     chatBase,
     chatModel,
     visionModel,
+    imageProvider,
     imageKey,
     imageBase,
     imageModel,
@@ -56,11 +79,13 @@ export function providerStatus() {
     },
     image: {
       configured: cfg.imageConfigured,
+      provider: cfg.imageProvider,
       model: cfg.imageModel,
       endpoint: cfg.imageBase,
+      exactPresetSizes: true,
     },
-    requiredEnvironment: ['OPENAI_API_KEY'],
-    optionalEnvironment: ['AI_BASE_URL', 'AI_MODEL', 'AI_VISION_MODEL', 'IMAGE_MODEL', 'IMAGE_API_KEY', 'IMAGE_BASE_URL'],
+    requiredEnvironment: cfg.imageConfigured ? ['OPENAI_API_KEY'] : ['OPENAI_API_KEY', 'IMAGE_API_KEY'],
+    optionalEnvironment: ['AI_BASE_URL', 'AI_MODEL', 'AI_VISION_MODEL', 'IMAGE_API_KEY', 'IMAGE_PROVIDER', 'IMAGE_MODEL', 'IMAGE_BASE_URL'],
   };
 }
 
@@ -129,7 +154,7 @@ export function assertImageConfigured() {
   const cfg = providerConfig();
   if (!cfg.imageConfigured) {
     throw new ProviderError(
-      'No image generation provider is configured on this server. Add OPENAI_API_KEY or IMAGE_API_KEY in Settings → Environment variables, then reload.',
+      'No image generation provider is configured on this server. Add IMAGE_API_KEY (a Hugging Face access token for FLUX.1-schnell) in Settings → Environment variables, then reload.',
       { code: 'provider_not_configured', status: 503 },
     );
   }
