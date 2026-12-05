@@ -12,7 +12,8 @@
     "dev:server": "node server/index.mjs",
     "build": "tsc --noEmit -p tsconfig.json && vite build",
     "start": "node server/index.mjs",
-    "test:generators": "node scripts/test-generators.mjs"
+    "test:generators": "node scripts/test-generators.mjs",
+    "check:image": "node scripts/check-image-flow.mjs"
   },
   "dependencies": {
     "express": "^5.3.0",
