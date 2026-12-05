@@ -190,6 +190,6 @@ process.on('SIGTERM', () => {
 server.listen(PORT, '0.0.0.0', () => {
   const providers = providerStatus();
   console.log(`RoForge server listening on 0.0.0.0:${PORT}`);
-  console.log(`AI chat provider: ${providers.chatConfigured ? providers.chatModel : 'not configured (set OPENAI_API_KEY)'}`);
-  console.log(`Image provider: ${providers.imageConfigured ? providers.imageModel : 'not configured'}`);
+  console.log(`AI chat provider: ${providers.chat.configured ? providers.chat.model : 'not configured (set OPENAI_API_KEY)'}`);
+  console.log(`Image provider: ${providers.image.configured ? `${providers.image.provider} / ${providers.image.model}${providers.image.keyless ? ' (keyless)' : ''}` : 'not configured'}`);
 });
