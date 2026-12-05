@@ -40,19 +40,18 @@ export function providerConfig() {
     ''
   ).trim();
 
-  // Image work defaults to Hugging Face FLUX. An OpenAI-compatible image
-  // endpoint can still be selected with IMAGE_PROVIDER=openai.
-  let imageProvider = (process.env.IMAGE_PROVIDER || '').trim().toLowerCase();
-  if (!imageProvider) {
-    if (imageBaseEnv) imageProvider = /huggingface\.co/i.test(imageBaseEnv) ? 'huggingface' : 'openai';
-    else if (imageKeyEnv) imageProvider = 'huggingface';
-    else if (imageModelEnv.includes('/')) imageProvider = 'huggingface';
-    else imageProvider = chatKey ? 'openai' : 'huggingface';
-  }
+  // Image work defaults to Hugging Face FLUX.1-schnell, so leftover
+  // OpenAI-compatible IMAGE_BASE_URL / IMAGE_MODEL values from an earlier setup
+  // cannot silently redirect Roblox art generation. IMAGE_PROVIDER=openai opts
+  // back into an OpenAI-compatible endpoint.
+  const imageProvider =
+    (process.env.IMAGE_PROVIDER || '').trim().toLowerCase() === 'openai' ? 'openai' : 'huggingface';
   const huggingFace = imageProvider === 'huggingface';
+  const hfBase = /huggingface\.co/i.test(imageBaseEnv) ? imageBaseEnv : HF_IMAGE_BASE;
+  const hfModel = imageModelEnv.includes('/') ? imageModelEnv : HF_IMAGE_MODEL;
   const imageKey = huggingFace ? imageKeyEnv : imageKeyEnv || chatKey;
-  const imageBase = imageBaseEnv || (huggingFace ? HF_IMAGE_BASE : chatBase);
-  const imageModel = imageModelEnv || (huggingFace ? HF_IMAGE_MODEL : 'gpt-image-1');
+  const imageBase = huggingFace ? hfBase : imageBaseEnv || chatBase;
+  const imageModel = huggingFace ? hfModel : imageModelEnv || 'gpt-image-1';
 
   return {
     chatKey,
