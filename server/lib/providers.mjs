@@ -10,6 +10,10 @@ const DEFAULT_BASE = 'https://api.openai.com/v1';
 // Hugging Face Inference API (router) — FLUX.1-schnell is the default image model.
 const HF_IMAGE_BASE = 'https://router.huggingface.co/hf-inference/models';
 const HF_IMAGE_MODEL = 'black-forest-labs/FLUX.1-schnell';
+// Pollinations.ai renders without an API key or credits, which keeps Roblox art
+// generation available even when no paid inference account is configured.
+const POLLINATIONS_BASE = 'https://image.pollinations.ai/prompt';
+const POLLINATIONS_MODEL = 'flux';
 
 export class ProviderError extends Error {
   constructor(message, { code = 'provider_error', status = 502, detail = '' } = {}) {
@@ -40,18 +44,20 @@ export function providerConfig() {
     ''
   ).trim();
 
-  // Image work defaults to Hugging Face FLUX.1-schnell, so leftover
-  // OpenAI-compatible IMAGE_BASE_URL / IMAGE_MODEL values from an earlier setup
-  // cannot silently redirect Roblox art generation. IMAGE_PROVIDER=openai opts
-  // back into an OpenAI-compatible endpoint.
+  // Image work defaults to keyless Pollinations.ai so Roblox art renders without
+  // a paid provider account. IMAGE_PROVIDER=huggingface or =openai opts back into
+  // a keyed endpoint, and leftover IMAGE_BASE_URL / IMAGE_MODEL values from an
+  // earlier setup cannot silently redirect generation.
+  const imageProviderEnv = (process.env.IMAGE_PROVIDER || '').trim().toLowerCase();
   const imageProvider =
-    (process.env.IMAGE_PROVIDER || '').trim().toLowerCase() === 'openai' ? 'openai' : 'huggingface';
+    imageProviderEnv === 'openai' ? 'openai' : imageProviderEnv === 'huggingface' ? 'huggingface' : 'pollinations';
+  const keyless = imageProvider === 'pollinations';
   const huggingFace = imageProvider === 'huggingface';
   const hfBase = /huggingface\.co/i.test(imageBaseEnv) ? imageBaseEnv : HF_IMAGE_BASE;
   const hfModel = imageModelEnv.includes('/') ? imageModelEnv : HF_IMAGE_MODEL;
   const imageKey = huggingFace ? imageKeyEnv : imageKeyEnv || chatKey;
-  const imageBase = huggingFace ? hfBase : imageBaseEnv || chatBase;
-  const imageModel = huggingFace ? hfModel : imageModelEnv || 'gpt-image-1';
+  const imageBase = keyless ? POLLINATIONS_BASE : huggingFace ? hfBase : imageBaseEnv || chatBase;
+  const imageModel = keyless ? POLLINATIONS_MODEL : huggingFace ? hfModel : imageModelEnv || 'gpt-image-1';
 
   return {
     chatKey,
@@ -62,8 +68,10 @@ export function providerConfig() {
     imageKey,
     imageBase,
     imageModel,
+    imageKeyless: keyless,
     chatConfigured: Boolean(chatKey),
-    imageConfigured: Boolean(imageKey),
+    // Pollinations needs no credential, so image generation is always available.
+    imageConfigured: keyless || Boolean(imageKey),
   };
 }
 
@@ -78,12 +86,13 @@ export function providerStatus() {
     },
     image: {
       configured: cfg.imageConfigured,
+      keyless: cfg.imageKeyless,
       provider: cfg.imageProvider,
       model: cfg.imageModel,
       endpoint: cfg.imageBase,
       exactPresetSizes: true,
     },
-    requiredEnvironment: cfg.imageConfigured ? ['OPENAI_API_KEY'] : ['OPENAI_API_KEY', 'IMAGE_API_KEY'],
+    requiredEnvironment: cfg.imageProvider === 'pollinations' ? ['OPENAI_API_KEY'] : cfg.imageConfigured ? ['OPENAI_API_KEY'] : ['OPENAI_API_KEY', 'IMAGE_API_KEY'],
     optionalEnvironment: ['AI_BASE_URL', 'AI_MODEL', 'AI_VISION_MODEL', 'IMAGE_API_KEY', 'IMAGE_PROVIDER', 'IMAGE_MODEL', 'IMAGE_BASE_URL'],
   };
 }
@@ -153,7 +162,7 @@ export function assertImageConfigured() {
   const cfg = providerConfig();
   if (!cfg.imageConfigured) {
     throw new ProviderError(
-      'No image generation provider is configured on this server. Add IMAGE_API_KEY (a Hugging Face access token for FLUX.1-schnell) in Settings → Environment variables, then reload.',
+      'No image generation provider is configured on this server. Add IMAGE_API_KEY in Settings → Environment variables, or leave the default keyless Pollinations.ai provider in place, then reload.',
       { code: 'provider_not_configured', status: 503 },
     );
   }
@@ -530,6 +539,75 @@ async function huggingFaceRender({ url, cfg, prompt, width, height, signal, dead
 }
 
 /**
+ * Pollinations renders on a 512px canvas, so presets are requested at that size
+ * and then resampled onto the exact Roblox canvas (150x150 gamepass, 512x512
+ * icon, 1920x1080 thumbnail).
+ */
+export function pollinationsSizeFor(width, height) {
+  const w = Math.max(1, Number(width) || 1);
+  const h = Math.max(1, Number(height) || 1);
+  const scale = 512 / Math.max(w, h);
+  const snap = (value) => Math.min(512, Math.max(64, Math.round((value * scale) / 16) * 16));
+  return { width: snap(w), height: snap(h) };
+}
+
+/** One keyless Pollinations.ai render: GET the prompt URL and return the bytes. */
+async function pollinationsImage({ prompt, width, height, signal, seed }) {
+  const url = new URL(`${POLLINATIONS_BASE}/${encodeURIComponent(prompt)}`);
+  url.searchParams.set('width', String(width));
+  url.searchParams.set('height', String(height));
+  url.searchParams.set('nologo', 'true');
+  url.searchParams.set('model', POLLINATIONS_MODEL);
+  if (seed != null) url.searchParams.set('seed', String(seed));
+
+  let lastError = null;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error('provider timeout')), 90000);
+    const onAbort = () => controller.abort(new Error('aborted'));
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    try {
+      const res = await fetch(url, { headers: { accept: 'image/*' }, signal: controller.signal });
+      const type = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.ok && type.startsWith('image/')) {
+        const ab = await res.arrayBuffer();
+        if (!ab.byteLength) {
+          throw new ProviderError('The image service returned an empty image. Try again.', { code: 'no_images' });
+        }
+        return {
+          buffer: Buffer.from(ab),
+          mime: type.includes('jpeg') ? 'image/jpeg' : 'image/png',
+          model: POLLINATIONS_MODEL,
+        };
+      }
+      const text = await res.text().catch(() => '');
+      lastError = new ProviderError(
+        `The image service rejected the request (HTTP ${res.status}). ${String(text).slice(0, 200)}`.trim(),
+        { code: res.status === 429 ? 'provider_rate_limited' : 'provider_error', status: res.status, detail: String(text).slice(0, 800) },
+      );
+      // Pollinations throttles bursts and warms up slowly; wait and retry those.
+      if ((res.status === 429 || res.status >= 500) && attempt < 3) {
+        await new Promise((resolve) => setTimeout(resolve, 4000 * attempt));
+        continue;
+      }
+      throw lastError;
+    } catch (err) {
+      if (err instanceof ProviderError) throw err;
+      if (controller.signal.aborted) {
+        throw new ProviderError('The generation was stopped or timed out.', { code: 'aborted', status: 499 });
+      }
+      lastError = new ProviderError(`Could not reach the image service: ${err?.message || err}`, { code: 'provider_unreachable', status: 502 });
+      if (attempt === 3) throw lastError;
+      await new Promise((resolve) => setTimeout(resolve, 3000 * attempt));
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    }
+  }
+  throw lastError || new ProviderError('The image service did not return an image. Try again.', { code: 'provider_unavailable', status: 503 });
+}
+
+/**
  * Generate images. Returns raw buffers; when an exact canvas is requested the
  * result is resampled to those pixels so Roblox accepts the asset as-is.
  */
@@ -537,6 +615,28 @@ export async function generateImages({ prompt, aspect = '1:1', count = 1, signal
   const cfg = assertImageConfigured();
   const n = Math.max(1, Math.min(4, Number(count) || 1));
   const target = width && height ? { width: Number(width), height: Number(height) } : null;
+
+  if (cfg.imageProvider === 'pollinations') {
+    const canvas = target || dimsForAspect(aspect);
+    const gen = pollinationsSizeFor(canvas.width, canvas.height);
+    const out = [];
+    for (let index = 0; index < n; index += 1) {
+      const img = await pollinationsImage({
+        prompt,
+        width: gen.width,
+        height: gen.height,
+        signal,
+        seed: Math.floor(Math.random() * 1e9),
+      });
+      if (!target) {
+        out.push(img);
+        continue;
+      }
+      const fitted = await fitImageToSize(img.buffer, { width: target.width, height: target.height, format });
+      out.push({ ...fitted, model: img.model });
+    }
+    return out;
+  }
 
   if (cfg.imageProvider === 'huggingface') {
     const canvas = target || dimsForAspect(aspect);
